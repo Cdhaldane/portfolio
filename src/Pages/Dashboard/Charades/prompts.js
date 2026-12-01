@@ -1,0 +1,220 @@
+// Prompt decks for CHARADES. 13 decks x 40 cards. Every card is something a
+// room can guess from a mime: well-known titles, people and things, no deep
+// cuts. No card appears in two decks (prompts.test.js checks), so a game with
+// every deck on never deals the same text twice.
+//
+// `sign` is the classic charades gesture for that kind of title. Decks with
+// no traditional sign leave it null and the card just says "act it out".
+
+export const DECKS = [
+  {
+    id: "movies",
+    name: "Movies",
+    icon: "fa-film",
+    sign: "Crank an old film camera beside your head",
+    prompts: [
+      "Titanic", "Jaws", "The Lion King", "Star Wars", "Jurassic Park", "Frozen", "Home Alone",
+      "The Wizard of Oz", "Finding Nemo", "Toy Story", "Back to the Future", "The Matrix", "Ghostbusters",
+      "Rocky", "Top Gun", "Mean Girls", "The Godfather", "Forrest Gump", "E.T.", "Grease", "Mamma Mia!",
+      "The Sound of Music", "Gladiator", "Pirates of the Caribbean", "The Shining", "Dirty Dancing",
+      "The Karate Kid", "Up", "Barbie", "Jumanji", "Inception", "Night at the Museum", "Cast Away",
+      "Twister", "Beauty and the Beast", "Ratatouille", "Mrs. Doubtfire", "Edward Scissorhands",
+      "Free Willy", "The Wolf of Wall Street",
+    ],
+  },
+  {
+    id: "tv",
+    name: "TV Shows",
+    icon: "fa-tv",
+    sign: "Draw a rectangle in the air, like a screen",
+    prompts: [
+      "Friends", "The Office", "The Simpsons", "Game of Thrones", "Breaking Bad", "Stranger Things",
+      "SpongeBob SquarePants", "Survivor", "The Bachelor", "Seinfeld", "Grey's Anatomy", "Squid Game",
+      "The Walking Dead", "Family Guy", "Wheel of Fortune", "Jeopardy!", "Sesame Street", "Schitt's Creek",
+      "How I Met Your Mother", "Modern Family", "The Crown", "Ted Lasso", "Baywatch", "Gilmore Girls",
+      "Big Brother", "Shark Tank", "The Sopranos", "Wednesday", "The Mandalorian", "Doctor Who", "Mr. Bean",
+      "Hockey Night in Canada", "Dragons' Den", "Top Chef", "America's Got Talent", "Love Island",
+      "Married at First Sight", "The Great British Bake Off", "Cheers", "Trailer Park Boys",
+    ],
+  },
+  {
+    id: "songs",
+    name: "Songs",
+    icon: "fa-music",
+    sign: "Mime singing into a microphone",
+    prompts: [
+      "Bohemian Rhapsody", "Thriller", "Baby Shark", "Let It Go", "Single Ladies", "YMCA", "Macarena",
+      "Gangnam Style", "Bad Romance", "Shake It Off", "Hotel California", "Sweet Caroline", "I Will Survive",
+      "Dancing Queen", "Don't Stop Believin'", "Old Town Road", "Uptown Funk", "Billie Jean", "Hey Jude",
+      "Wrecking Ball", "Livin' on a Prayer", "We Will Rock You", "Happy", "Barbie Girl", "Africa",
+      "Life Is a Highway", "Ice Ice Baby", "Party in the U.S.A.", "Sk8er Boi", "Call Me Maybe",
+      "Hips Don't Lie", "Material Girl", "My Heart Will Go On", "Jingle Bells", "Twist and Shout", "Toxic",
+      "Rolling in the Deep", "Bad Guy", "Stayin' Alive", "Mr. Brightside",
+    ],
+  },
+  {
+    id: "books",
+    name: "Books",
+    icon: "fa-book-open",
+    sign: "Press your palms together, then open them like a book",
+    prompts: [
+      "The Cat in the Hat", "Green Eggs and Ham", "Charlotte's Web", "The Very Hungry Caterpillar",
+      "Where the Wild Things Are", "Goodnight Moon", "Alice in Wonderland", "The Hobbit", "Lord of the Flies",
+      "Pride and Prejudice", "Romeo and Juliet", "Hamlet", "Frankenstein", "Dracula", "Moby-Dick",
+      "The Great Gatsby", "To Kill a Mockingbird", "The Hunger Games", "Little Women", "The Odyssey",
+      "Treasure Island", "Robinson Crusoe", "Peter Pan", "Pinocchio", "The Jungle Book", "Winnie-the-Pooh",
+      "Matilda", "Charlie and the Chocolate Factory", "Of Mice and Men", "The Old Man and the Sea",
+      "Gulliver's Travels", "Don Quixote", "War and Peace", "The Catcher in the Rye", "Fifty Shades of Grey",
+      "The Da Vinci Code", "Anne of Green Gables", "Twilight", "The Handmaid's Tale", "Diary of a Wimpy Kid",
+    ],
+  },
+  {
+    id: "people",
+    name: "Famous People",
+    icon: "fa-star",
+    sign: null,
+    prompts: [
+      "Elvis Presley", "Michael Jackson", "Albert Einstein", "Taylor Swift", "Beyoncé", "Wayne Gretzky",
+      "Celine Dion", "Justin Bieber", "Drake", "Oprah Winfrey", "Marilyn Monroe", "Charlie Chaplin",
+      "Napoleon Bonaparte", "Cleopatra", "Abraham Lincoln", "Elon Musk", "Queen Elizabeth II", "Usain Bolt",
+      "Muhammad Ali", "Michael Jordan", "Lady Gaga", "William Shakespeare", "Wolfgang Amadeus Mozart",
+      "Pablo Picasso", "Gordon Ramsay", "Bob Ross", "Steve Irwin", "Arnold Schwarzenegger", "Dolly Parton",
+      "Freddie Mercury", "Bruce Lee", "Tiger Woods", "Serena Williams", "Ryan Reynolds", "Jim Carrey",
+      "Tom Cruise", "Leonardo DiCaprio", "Snoop Dogg", "Shania Twain", "Neil Armstrong",
+    ],
+  },
+  {
+    id: "characters",
+    name: "Characters",
+    icon: "fa-masks-theater",
+    sign: null,
+    prompts: [
+      "Santa Claus", "The Easter Bunny", "Spider-Man", "Batman", "Superman", "Darth Vader", "Harry Potter",
+      "Mario", "Pikachu", "Shrek", "Mickey Mouse", "Sherlock Holmes", "Cinderella", "Captain Hook", "The Hulk",
+      "Wonder Woman", "Yoda", "Gollum", "Elsa", "Tarzan", "Robin Hood", "The Grinch", "Willy Wonka",
+      "Indiana Jones", "James Bond", "Homer Simpson", "Scooby-Doo", "Kermit the Frog", "Cookie Monster",
+      "Godzilla", "King Kong", "Tinker Bell", "Rapunzel", "Jack Sparrow", "Wolverine", "The Tooth Fairy",
+      "Sonic the Hedgehog", "Buzz Lightyear", "Mary Poppins", "Ariel",
+    ],
+  },
+  {
+    id: "animals",
+    name: "Animals",
+    icon: "fa-paw",
+    sign: null,
+    prompts: [
+      "Elephant", "Monkey", "Kangaroo", "Penguin", "Giraffe", "Snake", "Chicken", "Frog", "Crab", "Octopus",
+      "Gorilla", "Dinosaur", "Flamingo", "Sloth", "Peacock", "Bat", "Owl", "Jellyfish", "Shark", "Dolphin",
+      "Horse", "Pig", "Duck", "Lion", "Bear", "Rabbit", "Squirrel", "Beaver", "Moose", "Camel", "Ostrich",
+      "Turtle", "Spider", "Butterfly", "Mosquito", "Woodpecker", "Seal", "Lobster", "Chameleon", "Scorpion",
+    ],
+  },
+  {
+    id: "actions",
+    name: "Actions",
+    icon: "fa-person-running",
+    sign: null,
+    prompts: [
+      "Brushing your teeth", "Changing a diaper", "Walking the dog", "Skydiving", "Riding a roller coaster",
+      "Making a snow angel", "Doing the laundry", "Parallel parking", "Blowing up a balloon",
+      "Taking a selfie", "Juggling", "Shaving", "Milking a cow", "Building a snowman", "Getting a haircut",
+      "Ice fishing", "Mowing the lawn", "Flipping pancakes", "Walking a tightrope",
+      "Assembling IKEA furniture", "Changing a tire", "Waking up late", "Climbing a ladder", "Washing a car",
+      "Bowling a strike", "Doing yoga", "Proposing marriage", "Losing your keys", "Stepping on a Lego",
+      "Opening a stuck jar", "Sneezing", "Eating spaghetti", "Playing the drums", "Surfing",
+      "Shovelling snow", "Setting up a tent", "Putting on makeup", "Riding a horse", "Threading a needle",
+      "Running for the bus",
+    ],
+  },
+  {
+    id: "jobs",
+    name: "Jobs",
+    icon: "fa-briefcase",
+    sign: null,
+    prompts: [
+      "Firefighter", "Police officer", "Doctor", "Dentist", "Chef", "Teacher", "Astronaut", "Pilot", "Plumber",
+      "Lifeguard", "Magician", "Mime", "Barber", "Waiter", "Bartender", "Farmer", "Mail carrier",
+      "Construction worker", "Referee", "Lumberjack", "Photographer", "DJ", "Ballerina", "Cowboy", "Scientist",
+      "Surgeon", "Zookeeper", "Janitor", "Pizza delivery driver", "Flight attendant", "Personal trainer",
+      "Taxi driver", "Opera singer", "Orchestra conductor", "Electrician", "Librarian", "Secret agent",
+      "Window washer", "Crossing guard", "Tattoo artist",
+    ],
+  },
+  {
+    id: "sports",
+    name: "Sports",
+    icon: "fa-futbol",
+    sign: null,
+    prompts: [
+      "Hockey", "Curling", "Golf", "Bowling", "Tennis", "Basketball", "Baseball", "Boxing", "Wrestling",
+      "Swimming", "Skiing", "Snowboarding", "Figure skating", "Fencing", "Archery", "Weightlifting",
+      "Gymnastics", "Rowing", "Kayaking", "Rock climbing", "Darts", "Pool", "Ping-pong", "Volleyball",
+      "Badminton", "Cricket", "Rugby", "Sumo wrestling", "Pole vault", "Hurdles", "Javelin", "Skateboarding",
+      "Lacrosse", "Water polo", "Bobsled", "Synchronized swimming", "Horse racing", "Dodgeball", "Karate",
+      "Cycling",
+    ],
+  },
+  {
+    id: "things",
+    name: "Things",
+    icon: "fa-cube",
+    sign: null,
+    prompts: [
+      "Toothbrush", "Umbrella", "Microwave", "Vacuum cleaner", "Hair dryer", "Remote control", "Toaster",
+      "Ceiling fan", "Trampoline", "Escalator", "Revolving door", "Washing machine", "Stapler", "Scissors",
+      "Hammock", "Rocking chair", "Camera", "Typewriter", "Telescope", "Kite", "Yo-yo", "Pogo stick", "Slinky",
+      "Hula hoop", "Rubik's Cube", "Alarm clock", "Blender", "Can opener", "Fire extinguisher", "Wheelbarrow",
+      "Trombone", "Accordion", "Violin", "Electric guitar", "Tape measure", "Piñata", "Snow globe",
+      "Hot air balloon", "Shopping cart", "Tea kettle",
+    ],
+  },
+  {
+    id: "food",
+    name: "Food",
+    icon: "fa-burger",
+    sign: null,
+    prompts: [
+      "Pizza", "Hot dog", "Popcorn", "Banana", "Corn on the cob", "Ice cream cone", "Poutine",
+      "Spaghetti and meatballs", "Sushi", "Taco", "Cotton candy", "Birthday cake", "Bubble gum", "Lemon",
+      "Watermelon", "Coconut", "Hard-boiled egg", "French fries", "Popsicle", "Pretzel", "Burrito", "Doughnut",
+      "Jell-O", "Chili pepper", "Onion", "Corn dog", "Fondue", "S'mores", "Lollipop",
+      "Peanut butter and jelly sandwich", "Bacon", "Cereal", "Soup", "Fortune cookie", "Candy cane",
+      "Maple syrup", "Nachos", "Garlic bread", "Oyster", "Milkshake",
+    ],
+  },
+  {
+    id: "phrases",
+    name: "Phrases",
+    icon: "fa-quote-left",
+    sign: "Make air quotes with both hands",
+    prompts: [
+      "Break a leg", "Piece of cake", "Raining cats and dogs", "Let the cat out of the bag", "Bite the bullet",
+      "Spill the beans", "Under the weather", "Cold feet", "Head over heels", "Hit the sack",
+      "Cost an arm and a leg", "Once in a blue moon", "The early bird gets the worm",
+      "Don't cry over spilled milk", "Kill two birds with one stone", "When pigs fly",
+      "Butterflies in your stomach", "Pull someone's leg", "Hold your horses", "Cat got your tongue?",
+      "The elephant in the room", "Walking on eggshells", "Bite off more than you can chew",
+      "Barking up the wrong tree", "Hit the nail on the head", "Cry wolf", "Couch potato", "Saved by the bell",
+      "Beat around the bush", "Burn the midnight oil", "Get your ducks in a row", "Hit the road",
+      "Keep your eyes peeled", "Go the extra mile", "Rome wasn't built in a day",
+      "Actions speak louder than words", "Curiosity killed the cat", "Back to square one",
+      "Third time's the charm", "Rise and shine",
+    ],
+  },
+];
+
+/**
+ * The house signals, shown on the cheat sheet. Title-type signs live on each
+ * deck above; these are the ones that work on any card.
+ */
+export const SIGNALS = [
+  { icon: "fa-hand", name: "Number of words", how: "Hold up that many fingers" },
+  { icon: "fa-hand-point-up", name: "Which word", how: "Hold up fingers again for the word you're on" },
+  { icon: "fa-grip-lines", name: "Syllables", how: "Lay that many fingers on your forearm" },
+  { icon: "fa-ear-listen", name: "Sounds like", how: "Tug your earlobe, then act a rhyme" },
+  { icon: "fa-compress", name: "Little word", how: "Pinch your thumb and finger close together" },
+  { icon: "fa-t", name: "“The”", how: "Cross your index fingers into a T" },
+  { icon: "fa-arrows-left-right", name: "Longer / shorter", how: "Stretch your hands apart, or squash them together" },
+  { icon: "fa-circle-notch", name: "The whole thing", how: "Sweep both arms in a big circle" },
+  { icon: "fa-bullseye", name: "Got it!", how: "Touch your nose and point at the guesser" },
+];

@@ -45,6 +45,15 @@ const NODES = [
     status: "online",
   },
   {
+    id: "charades",
+    name: "Charades",
+    tag: "PARTY · LOCAL",
+    icon: "fa-masks-theater",
+    desc: "Pass the phone, act it out. 520 cards across 13 decks, 2-4 teams, a turn clock and the classic signals.",
+    to: "/dashboard/charades",
+    status: "online",
+  },
+  {
     id: "reckoning",
     name: "Dead Reckoning",
     tag: "TRIVIA · DAILY",
