@@ -88,6 +88,7 @@
     "test:api": "node --test api/_lib/*.test.js",
     "test:car": "node --test src/Pages/Garage/car/model.test.mjs",
     "acta": "node scripts/acta.js",
+    "mystery": "node scripts/mystery.js",
     "eject": "react-scripts eject",
     "dev:api": "vercel dev",
     "test:smoke": "node scripts/smoke-game.mjs",
