@@ -7,6 +7,11 @@ test("there are enough categories for a full two-round game with no repeats", ()
   expect(CATEGORIES.length).toBeGreaterThanOrEqual(CATS_PER_BOARD * ROUND_VALUES.length);
 });
 
+test("the pool holds the 350 clues: 30 party categories plus 40 general knowledge", () => {
+  expect(CATEGORIES).toHaveLength(70);
+  expect(CATEGORIES.reduce((n, c) => n + c.clues.length, 0)).toBe(350);
+});
+
 test("category ids and names are unique", () => {
   const ids = CATEGORIES.map((c) => c.id);
   const names = CATEGORIES.map((c) => c.name.toLowerCase());
