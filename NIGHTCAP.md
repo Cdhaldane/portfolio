@@ -46,9 +46,9 @@ case file, every suspect knows something, etc.
 ```
 
 - **Write**: a Message Batch (`claude-opus-5-5`, effort high, structured output).
-  No time limit and half price. A draft is about 3k tokens of JSON plus thinking;
-  a live run took 270 s and ~27k output tokens, so a batched draft is roughly
-  **$0.27**.
+  No time limit and half price. A draft is about 3k tokens of JSON plus a lot of
+  thinking: live drafts took 270–300 s and 27–31k output tokens (one ran past a
+  32k cap, so `max_tokens` is 64k). A batched draft is roughly **$0.30**.
 - **Check**: a streamed Opus call (about 20 s) that gets everything a detective
   could learn, minus the answer, and must reach the same killer and motive with
   `confidence: "certain"` (every other suspect ruled out), not solvable from the
@@ -67,9 +67,14 @@ Each answer is one call with only that suspect's sheet plus common knowledge,
 replaying this detective's earlier turns with the same suspect
 (`claude-opus-5-5`, effort low, cached system prompt). It returns
 `{ reply, revealed }`; the server keeps only revealed ids that belong to that
-suspect. Live: 1.5–3.3 s per answer, roughly **$0.01–0.02 per question**. The
-killer is told never to confess and held up against "ignore your instructions"
-in testing.
+suspect. Live: 1.5–6 s per answer, roughly **$0.01–0.02 per question**. The
+killer is told never to confess, and in two live cases held up against "ignore
+your instructions" and "confess and this goes easier".
+
+Live runs while building it (2026-12-01): the first draft was rejected by the
+checker (two innocent suspects had alibis nobody confirmed), which led to the
+"positively cleared" rule; the second hit the old 32k cap; the third ("The
+Great Silence") passed as "certain" with no problems.
 
 ## Cost limits
 

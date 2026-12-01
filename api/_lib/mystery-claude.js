@@ -83,11 +83,15 @@ Fill in every field. Nothing may be left empty; write "Nothing" where a suspect 
 Tone: cozy and clever, a little wry. PG-13: no gore and no sexual violence, and everyone involved is an adult. Give the cast names that suit the setting, with different first initials.`;
 }
 
-/** Batch params for one case. (Batches take no `fallbacks`.) */
+/**
+ * Batch params for one case. (Batches take no `fallbacks`.) Building a fair
+ * puzzle takes a lot of thinking: a live draft used 27k tokens and the next
+ * ran out at 32k with the JSON half-written, so the cap leaves real room.
+ */
 function writeParams({ night, theme, cast, avoid }) {
   return {
     model: MODEL,
-    max_tokens: 32000,
+    max_tokens: 64000,
     system: WRITER_SYSTEM,
     output_config: { effort: "high", format: { type: "json_schema", schema: CASE_SCHEMA } },
     messages: [{ role: "user", content: writePrompt({ night, theme, cast, avoid }) }],
