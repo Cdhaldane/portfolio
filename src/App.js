@@ -29,6 +29,7 @@ const MiniCrossword = lazy(() =>
 const Wavelength = lazy(() => import("./Pages/Dashboard/Wavelength/Wavelength"));
 const Fishbowl = lazy(() => import("./Pages/Dashboard/Fishbowl/Fishbowl"));
 const Charades = lazy(() => import("./Pages/Dashboard/Charades/Charades"));
+const Nightcap = lazy(() => import("./Pages/Dashboard/Nightcap/Nightcap"));
 const DeadReckoning = lazy(() =>
   import("./Pages/Dashboard/DeadReckoning/DeadReckoning")
 );
@@ -114,6 +115,7 @@ const App = () => {
               <Route path="wavelength" element={<Wavelength />} />
               <Route path="fishbowl" element={<Fishbowl />} />
               <Route path="charades" element={<Charades />} />
+              <Route path="nightcap" element={<Nightcap />} />
               <Route path="reckoning" element={<DeadReckoning />} />
               <Route path="top5" element={<TopFive />} />
               <Route path="jeopardrink" element={<Jeopardrink />} />

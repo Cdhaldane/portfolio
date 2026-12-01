@@ -54,6 +54,15 @@ const NODES = [
     status: "online",
   },
   {
+    id: "nightcap",
+    name: "Nightcap",
+    tag: "MYSTERY · NIGHTLY",
+    icon: "fa-magnifying-glass",
+    desc: "A new murder every night, written by Claude. Question the suspects, fill your notebook, and name the killer in 20 questions.",
+    to: "/dashboard/nightcap",
+    status: "online",
+  },
+  {
     id: "reckoning",
     name: "Dead Reckoning",
     tag: "TRIVIA · DAILY",
