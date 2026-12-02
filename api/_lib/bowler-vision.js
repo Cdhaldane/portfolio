@@ -23,7 +23,7 @@ if (!process.env.ANTHROPIC_API_KEY) {
   }
 }
 
-const MODEL = "claude-opus-5-5";
+const MODEL = "claude-haiku-5-5";
 
 const nullableInt = { anyOf: [{ type: "integer" }, { type: "null" }] };
 
@@ -133,10 +133,8 @@ async function readPhoto({ image, mediaType }, prompt, schema, opts = {}) {
         effort: "low",
         format: { type: "json_schema", schema },
       },
-      // Route a (very unlikely) policy decline to a fallback model instead
-      // of failing the read.
-      betas: ["server-side-fallback-2026-07-01"],
-      fallbacks: "default",
+      // No server-side fallback: Haiku doesn't have one. A decline comes
+      // back as a refusal and turns into "try another shot" below.
       messages: [
         {
           role: "user",

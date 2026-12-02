@@ -21,7 +21,7 @@ Concept and decisions: https://claude.ai/artifact/NhSxM7BkjJmkjwFLL2c96a
 | Wikipedia / Commons / primary-source fetching | `api/_lib/acta-sources.js` |
 | Tappable people and places (Wikipedia summary sheet) | `src/Pages/Acta/mentions.jsx`; matching in `lessonUtil.js` |
 | Resolve a hand-written lesson's mentions | `node scripts/acta-mentions.js <lesson.json …>` |
-| Prompts and Claude calls (Opus 5.5) | `api/_lib/acta-claude.js` |
+| Prompts and Claude calls (Haiku 5.5) | `api/_lib/acta-claude.js` |
 | Tables (`acta_*`, same Neon DB) | `api/_lib/acta-db.js` |
 | Season 1 + seed lessons | `api/_lib/acta-seed.js` |
 | Daily reminder push | `api/_lib/acta-push.js`, `public/acta-sw.js` |

@@ -9,7 +9,8 @@
 //     function time limit. The Batches API rejects `fallbacks`, so batch
 //     requests go without them.
 //   - now (propose a season, swap a topic, answer a question): short enough
-//     to run inside one request, with the server-side refusal fallback on.
+//     to run inside one request, with the server-side refusal fallback on
+//     when the model has one (Haiku doesn't).
 //
 // The request builders are pure and unit-tested; only the wrappers at the
 // bottom touch the network.
@@ -27,8 +28,9 @@ if (!process.env.ANTHROPIC_API_KEY) {
   }
 }
 
-const MODEL = process.env.ACTA_MODEL || "claude-opus-5-5";
-const FALLBACK = { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" };
+const MODEL = process.env.ACTA_MODEL || "claude-haiku-5-5";
+// Haiku has no server-side fallback (a `fallbacks` list is a 400 there).
+const FALLBACK = /haiku/.test(MODEL) ? {} : { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" };
 
 const str = { type: "string" };
 const int = { type: "integer" };
@@ -247,9 +249,11 @@ function researchParams(topic, sources) {
     model: MODEL,
     max_tokens: 16000,
     system: RESEARCH_SYSTEM,
+    // The basic tool versions: the dynamic-filtering ones (_20260209) aren't
+    // documented for Haiku 5.5.
     tools: [
-      { type: "web_search_20260209", name: "web_search", max_uses: 4, allowed_domains: PRIMARY_DOMAINS },
-      { type: "web_fetch_20260209", name: "web_fetch", max_uses: 6, allowed_domains: PRIMARY_DOMAINS },
+      { type: "web_search_20250305", name: "web_search", max_uses: 4, allowed_domains: PRIMARY_DOMAINS },
+      { type: "web_fetch_20250910", name: "web_fetch", max_uses: 6, allowed_domains: PRIMARY_DOMAINS },
     ],
     output_config: { effort: "medium", format: format(PASSAGES_SCHEMA) },
     messages: [

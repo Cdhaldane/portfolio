@@ -3,14 +3,13 @@
 //
 //   write    a Message Batch (no time limit, half price): the whole case as
 //            JSON to CASE_SCHEMA. The pipeline collects it on a later pass.
-//   check    a streamed call: a second Opus reads everything a detective
+//   check    a streamed call: a second Claude reads everything a detective
 //            could learn, minus the answer, and has to reach the same killer
 //            and motive, with nothing else left standing.
 //   ask      one suspect answers one question, from that suspect's sheet only.
 //
-// Env: ANTHROPIC_API_KEY. MYSTERY_MODEL swaps the writer/checker model;
-// MYSTERY_SUSPECT_MODEL swaps the model playing the suspects (Haiku 5.5 is
-// about a twentieth of the cost per question).
+// Env: ANTHROPIC_API_KEY. Everything runs on Haiku 5.5. MYSTERY_MODEL swaps
+// the writer/checker model and MYSTERY_SUSPECT_MODEL the suspects' model.
 const Anthropic = require("@anthropic-ai/sdk");
 const { CASE_SCHEMA, SUSPECT_IDS, QUESTIONS, caseNumber } = require("./mystery-case");
 
@@ -22,7 +21,7 @@ if (!process.env.ANTHROPIC_API_KEY) {
   }
 }
 
-const MODEL = process.env.MYSTERY_MODEL || "claude-opus-5-5";
+const MODEL = process.env.MYSTERY_MODEL || "claude-haiku-5-5";
 const SUSPECT_MODEL = process.env.MYSTERY_SUSPECT_MODEL || MODEL;
 // A policy decline on a big model reruns on a fallback model instead of
 // failing. Haiku has no server-side fallback; Batches don't accept it either.

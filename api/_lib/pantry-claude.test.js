@@ -58,13 +58,13 @@ test("a receipt read sends every photo first, then the known items", async () =>
 
 test("PANTRY_MODEL swaps the model, and a bigger one gets the refusal fallback", async () => {
   const path = require.resolve("./pantry-claude");
-  process.env.PANTRY_MODEL = "claude-opus-5-5";
+  process.env.PANTRY_MODEL = "claude-sonnet-5-5";
   delete require.cache[path];
   try {
     const client = fakeClient(answer({ recipes: [] }));
     await require("./pantry-claude").suggestRecipes([], "", "2026-11-05", { client });
     const [params] = client.calls;
-    assert.equal(params.model, "claude-opus-5-5");
+    assert.equal(params.model, "claude-sonnet-5-5");
     assert.deepEqual(params.betas, ["server-side-fallback-2026-07-01"]);
     assert.equal(params.fallbacks, "default");
   } finally {

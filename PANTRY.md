@@ -86,7 +86,7 @@ Already set for the other private apps: `POSTGRES_URL`, `CLERK_SECRET_KEY`,
 | `PANTRY_ALLOWED_USER_IDS` | Optional. Narrows the pantry to the household; unset, it uses `BUDGET_ALLOWED_USER_IDS`. A 403 shows the user id to copy in. |
 | `PANTRY_VAPID_PUBLIC_KEY` / `PANTRY_VAPID_PRIVATE_KEY` | Optional. Push keys; unset, Acta's `ACTA_VAPID_*` are used. `npx web-push generate-vapid-keys` |
 | `PANTRY_TZ` | Optional. Defaults to `America/Toronto`. |
-| `PANTRY_MODEL` | Optional. Defaults to `claude-haiku-5-5`. Set `claude-opus-5-5` if receipt reads aren't good enough (about 40× the cost; it also turns on the server-side refusal fallback, which Haiku doesn't have). |
+| `PANTRY_MODEL` | Optional. Defaults to `claude-haiku-5-5`; every Claude call in this repo stays on Haiku. A non-Haiku model would also get the server-side refusal fallback, which Haiku doesn't have. |
 
 The digest cron (`vercel.json`) calls plain `/api/pantry` at 21:00 UTC (5pm
 Toronto in winter, 4pm in summer); the `CRON_SECRET` bearer is what routes it.

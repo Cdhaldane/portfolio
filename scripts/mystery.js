@@ -8,8 +8,8 @@
 //   npm run mystery -- advance --loop     keep passing every 60 s until nothing is in flight
 //
 // Needs POSTGRES_URL (.env.local) and ANTHROPIC_API_KEY (.env.local, or the
-// root .env). Every draft and check is billed to that key: roughly $0.25 a
-// case with Opus 5.5. Prints which database host it's about to touch.
+// root .env). Every draft and check is billed to that key: about a cent a
+// case on Haiku 5.5 (estimated). Prints which database host it's about to touch.
 const path = require("path");
 require("dotenv").config({ path: path.resolve(__dirname, "../.env.local") });
 if (!process.env.ANTHROPIC_API_KEY) require("dotenv").config({ path: path.resolve(__dirname, "../.env") });

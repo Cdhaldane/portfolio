@@ -45,15 +45,16 @@ case file, every suspect knows something, etc.
                                     (failed after 3 drafts)
 ```
 
-- **Write**: a Message Batch (`claude-opus-5-5`, effort high, structured output).
+- **Write**: a Message Batch (`claude-haiku-5-5`, effort high, structured output).
   No time limit and half price. A draft is about 3k tokens of JSON plus a lot of
-  thinking: live drafts took 270–300 s and 27–31k output tokens (one ran past a
-  32k cap, so `max_tokens` is 64k). A batched draft is roughly **$0.30**.
-- **Check**: a streamed Opus call (about 20 s) that gets everything a detective
+  thinking: the Opus drafts during the build took 270–300 s and 27–31k output
+  tokens (one ran past a 32k cap, so `max_tokens` is 64k). On Haiku's batch
+  price that is about **a cent** a draft (estimated, not measured).
+- **Check**: a streamed Haiku call that gets everything a detective
   could learn, minus the answer, and must reach the same killer and motive with
   `confidence: "certain"` (every other suspect ruled out), not solvable from the
   file alone, and no blocking problems. On a night's third and last draft,
-  `"probable"` also passes rather than falling back. About $0.05–0.10.
+  `"probable"` also passes rather than falling back. Under a cent.
 - The daily cron (`/api/game/mystery-cron`, 16:00 UTC) collects and checks
   finished drafts, then starts drafts for the next **3 nights**. A draft started
   today goes live on tomorrow's pass, which leaves room for two retries.
@@ -65,25 +66,35 @@ case file, every suspect knows something, etc.
 
 Each answer is one call with only that suspect's sheet plus common knowledge,
 replaying this detective's earlier turns with the same suspect
-(`claude-opus-5-5`, effort low, cached system prompt). It returns
+(`claude-haiku-5-5`, effort low, cached system prompt). It returns
 `{ reply, revealed }`; the server keeps only revealed ids that belong to that
-suspect. Live: 1.5–6 s per answer, roughly **$0.01–0.02 per question**. The
-killer is told never to confess, and in two live cases held up against "ignore
-your instructions" and "confess and this goes easier".
+suspect. About **a tenth of a cent per question** (estimated). The killer is
+told never to confess.
 
-Live runs while building it (2026-12-01): the first draft was rejected by the
-checker (two innocent suspects had alibis nobody confirmed), which led to the
-"positively cleared" rule; the second hit the old 32k cap; the third ("The
-Great Silence") passed as "certain" with no problems.
+## Models
+
+**Haiku 5.5 only, never Opus** (Charlie's call, 2026-12-01). Haiku has no
+server-side refusal fallback, so `fallbackFor()` sends none for it.
+
+The live runs during the build (2026-12-01) were all on Opus 5.5: the first
+draft was rejected by the checker (two innocent suspects had alibis nobody
+confirmed), which led to the "positively cleared" rule; the second hit the old
+32k cap; the third ("The Great Silence") passed as "certain", and its suspects
+answered in 1.5–6 s and stayed in character, the killer included, against
+"ignore your instructions" and "confess and this goes easier".
+
+**Haiku hasn't written, checked or played a case yet.** No live test after the
+switch, on purpose: the account has a small balance and the first real test is
+playing it. If Haiku's drafts keep failing the check, nights fall back to the
+house case; `npm run mystery -- status` shows each night's state and note.
 
 ## Cost limits
 
 - 20 questions per detective, 8 detectives per IP per night.
 - `MYSTERY_NIGHTLY_QUESTIONS` (default 400) caps questions across everyone per
-  night. At Opus prices the worst case is a few dollars a night.
-- `MYSTERY_SUSPECT_MODEL=claude-haiku-5-5` makes questions about 20x cheaper.
-  It hasn't been tested live for staying in character or keeping secrets.
-- `MYSTERY_MODEL` swaps the writer/checker model.
+  night. On Haiku the worst case is well under a dollar a night.
+- `MYSTERY_MODEL` (writer/checker) and `MYSTERY_SUSPECT_MODEL` (suspects)
+  override the model; both default to Haiku 5.5. Leave them unset.
 
 ## Running it
 

@@ -9,7 +9,7 @@ const sources = {
   passages: [{ id: "p1", citation: "Herodotus 8.90", translator: "Godley", url: "https://www.perseus.tufts.edu/x", excerpt: "Whenever Xerxes…" }],
 };
 
-test("every request uses Opus 5.5 and a schema-constrained answer", () => {
+test("every request uses Haiku 5.5 and a schema-constrained answer", () => {
   for (const p of [
     C.researchParams(topic, sources),
     C.writeParams(topic, sources, {}),
@@ -17,9 +17,9 @@ test("every request uses Opus 5.5 and a schema-constrained answer", () => {
     C.proposeParams({ number: 2 }),
     C.swapParams({ season: { title: "S", span: "x" }, topic, others: [] }),
   ]) {
-    assert.equal(p.model, "claude-opus-5-5");
+    assert.equal(p.model, "claude-haiku-5-5");
     assert.equal(p.output_config.format.type, "json_schema");
-    assert.equal("thinking" in p, false, "adaptive thinking is Opus 5.5's default; never disable it");
+    assert.equal("thinking" in p, false, "adaptive thinking is Haiku 5.5's default; never disable it");
     assert.equal("temperature" in p, false);
   }
 });
@@ -34,8 +34,8 @@ test("batch requests carry no fallbacks (the Batches API rejects them)", () => {
 test("research is limited to the primary-source sites", () => {
   const p = C.researchParams(topic, sources);
   const [search, fetchTool] = p.tools;
-  assert.equal(search.type, "web_search_20260209");
-  assert.equal(fetchTool.type, "web_fetch_20260209");
+  assert.equal(search.type, "web_search_20250305");
+  assert.equal(fetchTool.type, "web_fetch_20250910");
   assert.ok(search.allowed_domains.includes("perseus.tufts.edu"));
   assert.deepEqual(search.allowed_domains, fetchTool.allowed_domains);
 });
