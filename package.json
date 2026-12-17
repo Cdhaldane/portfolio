@@ -71,12 +71,14 @@
     "tailwindcss": "^3.0.2",
     "terser-webpack-plugin": "^5.2.5",
     "three": "^0.185.1",
+    "topojson-client": "^3.1.0",
     "web-push": "^3.6.7",
     "web-vitals": "^2.1.4",
     "webpack": "^5.64.4",
     "webpack-dev-server": "^4.6.0",
     "webpack-manifest-plugin": "^4.0.2",
-    "workbox-webpack-plugin": "^6.4.1"
+    "workbox-webpack-plugin": "^6.4.1",
+    "world-atlas": "^2.0.2"
   },
   "scripts": {
     "start": "set PORT=3030 && react-scripts start",
@@ -87,6 +89,7 @@
     "test": "react-app-rewired test",
     "test:api": "node --test api/_lib/*.test.js",
     "test:car": "node --test src/Pages/Garage/car/model.test.mjs",
+    "test:geo": "node --test \"src/Pages/Geo/**/*.test.mjs\"",
     "acta": "node scripts/acta.js",
     "mystery": "node scripts/mystery.js",
     "eject": "react-scripts eject",
