@@ -71,6 +71,9 @@ const Pantry = lazy(() => import("./Pages/Pantry/Pantry"));
 const PantryKitchen = lazy(() => import("./Pages/Pantry/Kitchen"));
 // Public daily history lessons (/acta). Its desk loads Clerk on its own.
 const Acta = lazy(() => import("./Pages/Acta/Acta"));
+// Hidden geography trainer (/geo): a globe, a daily ten and unlimited training.
+// three.js and the atlas load inside the page, behind its first paint.
+const Geo = lazy(() => import("./Pages/Geo/Geo"));
 // Dev-only design preview (mock data, no auth) — dead-code eliminated from
 // production builds by the NODE_ENV check at the route below.
 const BudgetPreview =
@@ -138,6 +141,7 @@ const App = () => {
               <Route index element={<Pantry />} />
             </Route>
             <Route path="/acta/*" element={<Acta />} />
+            <Route path="/geo" element={<Geo />} />
             {BudgetPreview && (
               <Route path="/budgetter-preview" element={<BudgetPreview />} />
             )}

@@ -29,3 +29,8 @@ test("keeps applying the stored theme while hidden", () => {
   renderAt("/dashboard/top5");
   expect(document.documentElement.getAttribute("data-theme")).toBe("dark");
 });
+
+test("steps aside on the always-dark Geo page", () => {
+  renderAt("/geo");
+  expect(screen.queryByRole("group", { name: "Colour theme" })).toBeNull();
+});

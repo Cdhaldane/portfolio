@@ -15,7 +15,8 @@ const SOCIAL_LINKS = [
 // budgetter ("/budgetter*"), bowler ("/bowler*"), garage ("/garage*") and
 // pantry ("/pantry*") are private tools behind their own auth gate;
 // gallows-hymn ("/gallows-hymn") is a full-bleed game launcher.
-const HIDE_SIDEBAR_PREFIXES = ["/dashboard", "/budgetter", "/bowler", "/garage", "/pantry", "/gallows-hymn", "/acta", "/buzz"];
+// geo ("/geo") is a full-bleed globe.
+const HIDE_SIDEBAR_PREFIXES = ["/dashboard", "/budgetter", "/bowler", "/garage", "/pantry", "/gallows-hymn", "/acta", "/buzz", "/geo"];
 
 /**
  * AppSidebar — the reusable left rail shared across the site.

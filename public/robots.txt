@@ -6,5 +6,6 @@ Disallow: /budgetter
 Disallow: /gallows-hymn
 Disallow: /hymn
 Disallow: /bowler
+Disallow: /geo
 
 Sitemap: https://charliehaldane.ca/sitemap.xml
