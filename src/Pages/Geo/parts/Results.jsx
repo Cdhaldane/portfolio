@@ -2,22 +2,26 @@ import { useState } from "react";
 import { motion, useReducedMotion } from "framer-motion";
 import { COUNTRY_BY_ID } from "../data/countries.mjs";
 import { MAX_DAILY, clock, scoreOf, shareText } from "../core/game.mjs";
-import { verdict } from "../core/copy.mjs";
+import { duelLine, verdict } from "../core/copy.mjs";
 import { CountUp, Countdown, EASE, IconNext, IconShare } from "./bits";
+import { Join, Versus } from "./Board";
 
 /*
  * The daily, done: the score counting up, the ten squares, and the ten places
  * themselves. The globe behind wears all ten at once; tapping a row flies to
  * that one (Geo.jsx), so a miss can be looked at properly before tomorrow.
+ * Signed in, the day's head to head sits under the score: this is the moment
+ * the other player's result turns face up.
  */
 
 const MARK_CLASS = ["is-miss", "is-first", "is-second", "is-third"];
 const MARK_TEXT = ["Missed", "First try", "Second try", "Third try"];
 
-const Results = ({ dayNumber, record, questions, stats, nextAt, focused, onFocus, onHome, onTrain, onNewDay }) => {
+const Results = ({ dayNumber, record, questions, stats, nextAt, focused, account, board, onFocus, onHome, onTrain, onNewDay, onSignIn }) => {
   const reduce = useReducedMotion();
   const [shared, setShared] = useState("");
   const score = scoreOf(record.marks);
+  const duel = board ? duelLine(board, record.key) : "";
 
   const share = async () => {
     const text = `${shareText({ key: record.key, marks: record.marks, streak: stats.streak, ms: record.ms })}\n${window.location.origin}/geo`;
@@ -80,6 +84,15 @@ const Results = ({ dayNumber, record, questions, stats, nextAt, focused, onFocus
             <dd>{stats.average.toFixed(1)}</dd>
           </div>
         </dl>
+
+        {board && (
+          <section className="geo-duel" aria-label="Head to head">
+            <p className="geo-kicker">Head to head</p>
+            <Versus board={board} day={record.key} delay={1.1} />
+            {duel && <p className="geo-duel-line">{duel}</p>}
+          </section>
+        )}
+        {!board && account.status === "out" && <Join account={account} onSignIn={onSignIn} />}
 
         <ol className="geo-recap">
           {questions.map((q, i) => {

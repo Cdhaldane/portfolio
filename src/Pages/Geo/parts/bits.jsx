@@ -167,6 +167,11 @@ export const IconMap = () => (
     <path d="M9 4v13.5M15 6.5V20" />
   </Svg>
 );
+export const IconClose = () => (
+  <Svg>
+    <path d="M6 6l12 12M18 6L6 18" />
+  </Svg>
+);
 export const IconShare = () => (
   <Svg>
     <path d="M12 15V3M8 7l4-4 4 4M5 12v7a2 2 0 002 2h10a2 2 0 002-2v-7" />

@@ -3,7 +3,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { COUNTRY_BY_ID } from "../data/countries.mjs";
 import { between, roundKm } from "./world.mjs";
-import { factLine, missLine, promptFor, territoryLine, verdict, winLine } from "./copy.mjs";
+import { duelLine, factLine, missLine, playerName, promptFor, standingLine, territoryLine, verdict, winLine } from "./copy.mjs";
+import { boardOf } from "./sync.mjs";
 import { named, world } from "./atlas.test-util.mjs";
 
 const kenya = COUNTRY_BY_ID.get("404");
@@ -38,4 +39,49 @@ test("verdicts and win lines cover every score", () => {
   for (let s = 0; s <= 30; s++) assert.ok(verdict(s).length > 4);
   assert.notEqual(verdict(29), verdict(30));
   assert.notEqual(verdict(5), verdict(15));
+});
+
+/* --- head to head --- */
+
+const CHA = "user_charlie";
+const VAN = "user_vanessa";
+const TEN = [1, 1, 2, 0, 3, 1, 1, 1, 2, 1]; // 23
+const PERFECT = Array(10).fill(1); // 30
+const players = [
+  { id: CHA, name: "Charlie" },
+  { id: VAN, name: "Vanessa" },
+];
+const row = (day, player, marks) => ({ day, player, marks, ms: 0 });
+const boardFor = (me, days) => boardOf({ me, players, days, today: "2026-12-20" });
+
+test("the board calls you You, and the other player by name", () => {
+  const board = boardFor(VAN, []);
+  assert.deepEqual(board.players.map(playerName), ["You", "Charlie"]);
+  assert.equal(playerName({ you: false, name: "" }), "Player");
+});
+
+test("the standing reads from whoever is looking", () => {
+  const days = [
+    row("2026-12-17", CHA, PERFECT), row("2026-12-17", VAN, TEN), // Charlie
+    row("2026-12-18", CHA, PERFECT), row("2026-12-18", VAN, TEN), // Charlie
+    row("2026-12-19", CHA, TEN), row("2026-12-19", VAN, PERFECT), // Vanessa
+  ];
+  assert.equal(standingLine(boardFor(CHA, days)), "You lead 2–1");
+  assert.equal(standingLine(boardFor(VAN, days)), "Charlie leads 2–1");
+  const level = [...days, row("2026-12-20", CHA, TEN), row("2026-12-20", VAN, PERFECT)];
+  assert.equal(standingLine(boardFor(CHA, level)), "Level at 2–2");
+  // Nothing to say until a day has been played by both, or with nobody to play against.
+  assert.equal(standingLine(boardFor(CHA, [row("2026-12-17", CHA, PERFECT)])), "");
+  assert.equal(standingLine(boardOf({ me: CHA, players: [players[0]], days: [], today: "2026-12-20" })), "");
+});
+
+test("a finished day is summed up in a line", () => {
+  const day = "2026-12-20";
+  assert.equal(duelLine(boardFor(CHA, [row(day, CHA, PERFECT), row(day, VAN, TEN)]), day), "You took it by 7.");
+  assert.equal(duelLine(boardFor(VAN, [row(day, CHA, PERFECT), row(day, VAN, TEN)]), day), "Charlie took it by 7.");
+  assert.equal(duelLine(boardFor(CHA, [row(day, CHA, TEN), row(day, VAN, TEN)]), day), "Level on 23.");
+  assert.equal(duelLine(boardFor(CHA, [row(day, CHA, TEN)]), day), "Vanessa hasn't played this one yet.");
+  // Before you have played it there is nothing to give away.
+  assert.equal(duelLine(boardFor(CHA, [row(day, VAN, TEN)]), day), "");
+  assert.equal(duelLine(boardFor(CHA, []), day), "");
 });

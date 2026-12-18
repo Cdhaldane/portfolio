@@ -43,6 +43,14 @@ jest.mock("./scene/globe.mjs", () => {
   };
 });
 
+// No scoreboard here: this suite is the game as it plays with no account at
+// all (Geo.account.smoke.test.jsx signs in). "off" is what the page sees under
+// plain `npm start`, where there is no API to ask.
+jest.mock("./account/api", () => {
+  const off = async () => ({ ok: false, status: 0, off: true });
+  return { loadAccount: off, hello: off, saveDays: off, saveProgress: off, goodbye: off };
+});
+
 const IDS = COUNTRIES.map((c) => c.id);
 const today = dayKey();
 const questions = dailyQuestions(today, IDS);
@@ -88,6 +96,9 @@ test("home: the two ways in, and the globe turning behind them", async () => {
   expect(lastCall("setSpin")[1]).toBe(true);
   expect(lastCall("setInteractive")[1]).toBe(false);
   expect(lastCall("setFrame")[1]).toEqual(expect.objectContaining({ cx: expect.any(Number), cy: expect.any(Number), r: expect.any(Number) }));
+  // With no API there is no account UI at all, not even an invitation.
+  expect(screen.queryByText("Play it together")).toBeNull();
+  expect(screen.queryByText("Head to head")).toBeNull();
 });
 
 test("the daily: a miss gets a hint, the answer lifts, and ten rounds make a result", async () => {

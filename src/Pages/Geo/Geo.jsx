@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import { Helmet } from "react-helmet-async";
 import { Link } from "react-router-dom";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
@@ -27,6 +27,9 @@ import {
 } from "./core/game.mjs";
 import { factLine, missLine, repeatLine, territoryLine, winLine } from "./core/copy.mjs";
 import { load, pruned, save } from "./core/store.mjs";
+import { boardOf } from "./core/sync.mjs";
+import { useAccount } from "./account/useAccount";
+import Sheet from "./account/Sheet";
 import { EASE, GlobeContext, IconArrow, IconGlobe, IconHome, IconMap, IconMinus, IconPlus, Pinned } from "./parts/bits";
 import Home from "./parts/Home";
 import Play from "./parts/Play";
@@ -40,14 +43,35 @@ import "./Geo.css";
  *   Daily     ten places a day, the same ten for everyone, three tries each.
  *   Training  no limit; what she misses comes back until it sticks.
  *
- * Hidden the way /gallows-hymn is: unlinked and noindexed, no sign-in, so the
- * link just works on her phone. Everything it remembers is in localStorage.
+ * Hidden the way /gallows-hymn is: unlinked and noindexed, and it never asks
+ * for a sign-in, so the link just works on her phone. Everything is played and
+ * kept on the device (localStorage). Signing in is an extra: finished days are
+ * also sent up to sit beside the other player's, which is the head to head
+ * (account/useAccount.js, parts/Board.jsx).
  *
  * This file is the conductor. The rules are pure functions (core/game.mjs),
  * the globe draws and reports taps (scene/globe.mjs), and the three screens in
  * parts/ render what they are handed. The atlas, three.js and the scene load
  * behind the first paint, so the page shows at once.
  */
+
+/*
+ * The only code that touches Clerk, fetched when it is needed (see
+ * account/useAccount.js). If it can't be fetched, the sheet says so and the
+ * silent uses stand down, instead of the missing file taking the page with it.
+ */
+const DoorMissing = ({ mode, onClose }) => {
+  useEffect(() => {
+    if (mode !== "signin") onClose();
+  }, [mode, onClose]);
+  if (mode !== "signin") return null;
+  return (
+    <Sheet onClose={onClose}>
+      <p className="geo-door-note">Sign-in couldn't load. Check your connection and try again.</p>
+    </Sheet>
+  );
+};
+const Door = lazy(() => import("./account/Door").catch(() => ({ default: DoorMissing })));
 
 const IDS = COUNTRIES.map((c) => c.id);
 /** How long a right answer is admired before the next question arrives. */
@@ -56,7 +80,10 @@ const AUTO_MS = 2400;
 const REGION_AT = { AF: [19, 3], AS: [92, 32], EU: [14, 51], NA: [-96, 40], SA: [-60, -17], OC: [148, -24] };
 const RESULT_STATE = ["wrong", "correct", "reveal", "reveal"];
 
-/** Where the globe sits on each screen: centre and radius, in px of the viewport. */
+/** The tallest the browser's own bars get. More than this hidden at the bottom is a keyboard. */
+const MAX_CHROME = 160;
+
+/** Where the globe sits on each screen: centre and radius, in px of the page's box. */
 function frameFor(screen, w, h) {
   const wide = w >= 900 && w / h > 1.15;
   if (screen === "play") {
@@ -66,27 +93,70 @@ function frameFor(screen, w, h) {
     return { cx: w / 2, cy: top + room / 2, r: Math.min(w * 0.47, room * 0.5) };
   }
   if (wide) return { cx: w * 0.71, cy: h * 0.5, r: Math.min(h * 0.38, w * 0.24) };
-  return { cx: w / 2, cy: h * 0.22, r: Math.min(w * 0.38, h * 0.17) };
+  // Phone: the globe has the top band to itself (Geo.css gives the column the rest).
+  return { cx: w / 2, cy: h * 0.195, r: Math.min(w * 0.38, h * 0.16) };
 }
 
-function useViewport() {
-  const [size, setSize] = useState(() => ({ w: window.innerWidth, h: window.innerHeight }));
+/*
+ * The room the page really has. Measured off the page's own box, not
+ * window.innerHeight or vh: on an iPhone those disagree with what is on screen
+ * as Safari's bars come and go, and that is how the bottom of a layout ends up
+ * under the toolbar.
+ *
+ *   w, h      the box, less whatever of its bottom the browser is covering
+ *   cut       that covered strip (px). CSS lifts the screens clear of it
+ *   keyboard  everything hidden at the bottom, on-screen keyboard included;
+ *             only the sign-in sheet moves for that
+ */
+function useStage(ref) {
+  const [stage, setStage] = useState(() => ({ w: window.innerWidth, h: window.innerHeight, cut: 0, keyboard: 0 }));
+
   useEffect(() => {
-    const onResize = () => setSize({ w: window.innerWidth, h: window.innerHeight });
-    window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
-  }, []);
-  return size;
+    const el = ref.current;
+    const vv = window.visualViewport || null;
+    let raf = 0;
+    const measure = () => {
+      raf = 0;
+      const w = el?.clientWidth || window.innerWidth;
+      const full = el?.clientHeight || window.innerHeight;
+      // The visual viewport says what can be seen, but only while the page isn't pinch-zoomed.
+      const hidden = vv && Math.abs((vv.scale || 1) - 1) < 0.01 ? Math.max(0, Math.round(full - (vv.offsetTop + vv.height))) : 0;
+      const cut = hidden <= MAX_CHROME ? hidden : 0;
+      const h = full - cut;
+      setStage((s) => (s.w === w && s.h === h && s.cut === cut && s.keyboard === hidden ? s : { w, h, cut, keyboard: hidden }));
+    };
+    const queue = () => {
+      if (!raf) raf = requestAnimationFrame(measure);
+    };
+    measure();
+    const sizer = el && typeof ResizeObserver !== "undefined" ? new ResizeObserver(queue) : null;
+    sizer?.observe(el);
+    window.addEventListener("resize", queue);
+    window.addEventListener("orientationchange", queue);
+    vv?.addEventListener("resize", queue);
+    vv?.addEventListener("scroll", queue);
+    return () => {
+      if (raf) cancelAnimationFrame(raf);
+      sizer?.disconnect();
+      window.removeEventListener("resize", queue);
+      window.removeEventListener("orientationchange", queue);
+      vv?.removeEventListener("resize", queue);
+      vv?.removeEventListener("scroll", queue);
+    };
+  }, [ref]);
+
+  return stage;
 }
 
 let fxId = 0;
 
 const Geo = () => {
   const reduce = useReducedMotion();
+  const rootRef = useRef(null);
   const canvasRef = useRef(null);
   const pickRef = useRef(null);
   const reduceRef = useRef(reduce);
-  const size = useViewport();
+  const size = useStage(rootRef);
 
   const [status, setStatus] = useState("loading"); // loading | ready | failed
   const [kit, setKit] = useState(null); // { world, between, roundKm, lift }
@@ -102,6 +172,8 @@ const Geo = () => {
   const [doneDay, setDoneDay] = useState(null);
   const [focused, setFocused] = useState(null);
   const [fx, setFx] = useState([]);
+
+  const account = useAccount({ store, setStore });
 
   /* --- load the atlas and raise the globe --- */
   useEffect(() => {
@@ -162,6 +234,23 @@ const Geo = () => {
   const mastered = useMemo(() => ({ have: masteredCount(store.mastery, pool.map(questionKey)), of: pool.length }), [store.mastery, pool]);
   const doneRecord = doneDay ? store.daily[doneDay] : null;
   const doneQuestions = useMemo(() => (doneDay ? dailyQuestions(doneDay, IDS) : []), [doneDay]);
+
+  // The head to head: the server's days, with this device's own laid over them
+  // so a result is on the board the moment it is finished.
+  const { status: accountStatus, me, players, days: boardDays } = account;
+  const board = useMemo(
+    () =>
+      accountStatus === "in"
+        ? boardOf({ me: me.id, players, days: boardDays, local: store.owner === me.id ? store.daily : {}, today })
+        : null,
+    [accountStatus, me, players, boardDays, store.daily, store.owner, today],
+  );
+
+  // Back on the menu or the results, see whether the other player has been in.
+  const { peek } = account;
+  useEffect(() => {
+    if (screen !== "play") peek();
+  }, [screen, peek]);
 
   const say = (next) => {
     setNote(next);
@@ -362,9 +451,16 @@ const Geo = () => {
   }, [globe, screen, focused, doneQuestions]);
 
   /* --- keys: arrows turn, +/- zoom, Enter moves on, Escape leaves --- */
+  const doorOpen = account.door === "signin";
+  const { closeDoor } = account;
   useEffect(() => {
     const onKey = (e) => {
       if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
+      // With the sign-in sheet up, the keys are its own; Escape puts it away.
+      if (doorOpen) {
+        if (e.key === "Escape") closeDoor();
+        return undefined;
+      }
       const onControl = Boolean(e.target?.closest?.("button, a, input, select, textarea"));
       if (e.key === "Escape" && screen !== "home") return homeRef.current();
       if ((e.key === "Enter" || e.key === " ") && !onControl && screen === "play") {
@@ -385,7 +481,7 @@ const Geo = () => {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [globe, screen]);
+  }, [globe, screen, doorOpen, closeDoor]);
 
   /* --- labels pinned to the globe --- */
   const answer = round ? COUNTRY_BY_ID.get(round.question.id) : null;
@@ -400,7 +496,11 @@ const Geo = () => {
   const flat = store.view === "flat";
 
   return (
-    <div className={`geo is-${screen} ${status === "ready" ? "is-ready" : ""}`}>
+    <div
+      ref={rootRef}
+      className={`geo is-${screen} ${status === "ready" ? "is-ready" : ""}`}
+      style={{ "--g-vh": `${size.h / 100}px`, "--g-cut": `${size.cut}px`, "--g-kb": `${size.keyboard}px` }}
+    >
       <Helmet>
         {/* Hidden route: unlinked, unindexed. Never in the sitemap. */}
         <meta name="robots" content="noindex,nofollow" />
@@ -454,6 +554,7 @@ const Geo = () => {
           <Home
             key="home"
             number={dayNumber(today)}
+            today={today}
             record={record}
             stats={stats}
             deck={store.deck}
@@ -461,11 +562,15 @@ const Geo = () => {
             mastered={mastered}
             nextAt={nextAt}
             ready={status === "ready"}
+            account={account}
+            board={board}
             onDaily={startDaily}
             onTrain={startTraining}
             onDeck={(deck) => setStore((s) => ({ ...s, deck }))}
             onRegion={(region) => setStore((s) => ({ ...s, region }))}
             onNewDay={() => setToday(dayKey())}
+            onSignIn={account.openDoor}
+            onSignOut={account.signOut}
           />
         )}
         {screen === "play" && play && (
@@ -496,10 +601,13 @@ const Geo = () => {
             stats={stats}
             nextAt={nextAt}
             focused={focused}
+            account={account}
+            board={board}
             onFocus={setFocused}
             onHome={goHome}
             onTrain={startTraining}
             onNewDay={() => setToday(dayKey())}
+            onSignIn={account.openDoor}
           />
         )}
       </AnimatePresence>
@@ -549,6 +657,20 @@ const Geo = () => {
           </motion.div>
         )}
       </AnimatePresence>
+
+      {account.door && (
+        <Suspense
+          fallback={
+            doorOpen ? (
+              <Sheet onClose={closeDoor}>
+                <p className="geo-door-wait">Loading sign-in…</p>
+              </Sheet>
+            ) : null
+          }
+        >
+          <Door mode={account.door} problem={account.doorProblem} busy={account.doorBusy} onSession={account.enter} onNoSession={account.noSession} onClose={closeDoor} />
+        </Suspense>
+      )}
 
       {status === "failed" && (
         <div className="geo-failed" role="alert">

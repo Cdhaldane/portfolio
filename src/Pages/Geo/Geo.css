@@ -8,8 +8,15 @@
 
    Layers, back to front: sky, canvas (the globe), labels pinned
    to the globe, one screen (home / play / done), map tools, tap
-   effects, loader. Screens let pointers through wherever they
-   are empty, so the globe stays draggable round the chrome.
+   effects, loader, and the sign-in sheet when it is asked for.
+
+   Sizes come from the page's own box, measured in Geo.jsx
+   (useStage) and handed down as three variables on .geo:
+     --g-vh   a hundredth of the height that can really be seen
+     --g-cut  how much of the box's bottom the browser is covering
+     --g-kb   the same, on-screen keyboard included
+   Nothing here uses vh: on an iPhone it is the height with
+   Safari's bars away, which is how a layout loses its bottom.
    ============================================================ */
 
 .geo {
@@ -45,6 +52,7 @@
   -webkit-font-smoothing: antialiased;
   -webkit-tap-highlight-color: transparent;
   overscroll-behavior: none;
+  touch-action: manipulation; /* no double-tap zoom on the chrome */
   user-select: none;
 }
 
@@ -54,7 +62,9 @@
   box-sizing: border-box;
 }
 
-.geo button {
+/* Not Clerk's buttons in the sign-in sheet: they bring their own look.
+   :where() keeps this rule at the weight it has always had. */
+.geo button:where(:not(.geo-door-clerk *)) {
   font: inherit;
   color: inherit;
   background: none;
@@ -466,21 +476,45 @@
 }
 
 /* --------------------------------------------------- home and results -- */
-/* Both are a column of type and glass beside (or, on a phone, under) the globe. */
+/* Both are a column of type and glass beside (or, on a phone, under) the globe.
+
+   Phone: the globe keeps the top band of the screen to itself, still turning
+   and still draggable, and the column scrolls in the room below it. So the
+   globe is always in view, which matters on the results: tap a row and you
+   can watch it fly there.
+
+   The column is an ordinary scroller that takes its own touches. It used to
+   cover the whole screen with pointer-events: none, letting drags through to
+   the globe, but iOS will not scroll a box like that, even from a child that
+   takes pointers (WebKit bug 183870). On an iPhone that left everything below
+   the first card out of reach. */
 
 .geo-home,
 .geo-done {
   position: absolute;
-  inset: 0;
+  inset: calc(var(--g-vh, 1vh) * 37) 0 var(--g-cut, 0px) 0;
   overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
-  pointer-events: none; /* the globe shows through and stays draggable */
+  -webkit-overflow-scrolling: touch;
   scrollbar-width: none;
 }
 .geo-home::-webkit-scrollbar,
 .geo-done::-webkit-scrollbar {
   display: none;
+}
+/* What scrolls up under the globe fades out instead of being cut off. */
+.geo-home::before,
+.geo-done::before {
+  content: "";
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: block;
+  height: 24px;
+  margin-bottom: -24px;
+  background: linear-gradient(to bottom, rgba(10, 17, 36, 0.94), rgba(10, 17, 36, 0));
+  pointer-events: none;
 }
 
 .geo-home-inner,
@@ -488,13 +522,7 @@
   display: flex;
   flex-direction: column;
   gap: 18px;
-  /* Phone: the globe has the top two fifths; the column starts below it. */
-  padding: 41vh 18px calc(28px + var(--g-safe-bottom));
-  padding-top: 41dvh;
-}
-.geo-home-inner > *,
-.geo-done-inner > * {
-  pointer-events: auto;
+  padding: 20px 18px calc(28px + var(--g-safe-bottom));
 }
 
 .geo-hero {
@@ -691,18 +719,22 @@
   background: var(--g-line);
 }
 .geo-marks .is-first,
+.geo-minimarks .is-first,
 .geo-trail .is-first {
   background: var(--g-good);
 }
 .geo-marks .is-second,
+.geo-minimarks .is-second,
 .geo-trail .is-second {
   background: var(--g-gold);
 }
 .geo-marks .is-third,
+.geo-minimarks .is-third,
 .geo-trail .is-third {
   background: #ff9a3d;
 }
 .geo-marks .is-miss,
+.geo-minimarks .is-miss,
 .geo-trail .is-miss {
   background: var(--g-coral);
 }
@@ -780,7 +812,7 @@
 
 .geo-play {
   position: absolute;
-  inset: 0;
+  inset: 0 0 var(--g-cut, 0px) 0;
   display: flex;
   flex-direction: column;
   pointer-events: none;
@@ -994,7 +1026,7 @@
   transform: translateY(-50%);
 }
 .geo.is-done .geo-tools {
-  top: 22vh;
+  top: calc(var(--g-vh, 1vh) * 19.5);
   transform: translateY(-50%);
 }
 .geo.is-play .geo-round-btn,
@@ -1063,7 +1095,7 @@
 .geo.is-home .geo-loader {
   /* Over where the globe is about to appear. */
   place-content: start center;
-  padding-top: 17vh;
+  padding-top: calc(var(--g-vh, 1vh) * 14);
 }
 .geo-loader-ring {
   width: 54px;
@@ -1083,7 +1115,7 @@
 .geo-failed {
   position: absolute;
   left: 50%;
-  top: 22vh;
+  top: calc(var(--g-vh, 1vh) * 22);
   width: min(88vw, 420px);
   transform: translateX(-50%);
   display: flex;
@@ -1109,10 +1141,349 @@
   color: var(--g-soft);
 }
 
+/* ------------------------------------------------------- head to head -- */
+/* The scoreboard (parts/Board.jsx): one line per player for a day, then the
+   earlier days as a small table with each day's winner lit. */
+
+.geo-versus {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.geo-versus-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 12px;
+  min-height: 48px;
+  padding: 8px 14px;
+  border-radius: 14px;
+  border: 1px solid var(--g-line);
+  background: rgba(11, 18, 38, 0.5);
+  transition:
+    border-color 0.4s ease,
+    background-color 0.4s ease;
+}
+.geo-versus-row.is-lead {
+  border-color: rgba(63, 210, 139, 0.55);
+  background: rgba(63, 210, 139, 0.09);
+}
+.geo-versus-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-family: var(--g-display);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.geo-versus-streak {
+  font-family: var(--g-mono);
+  font-size: 0.7rem;
+  font-weight: 400;
+  color: #ffd2c7;
+}
+.geo-versus-wait {
+  grid-column: 2 / -1;
+  font-size: 0.84rem;
+  text-align: right;
+  color: var(--g-faint);
+}
+.geo-versus-score {
+  min-width: 2ch;
+  font-family: var(--g-display);
+  font-size: 1.35rem;
+  font-weight: 600;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.geo-versus-row.is-lead .geo-versus-score {
+  color: var(--g-good);
+}
+.geo-minimarks {
+  display: inline-flex;
+  gap: 2px;
+}
+.geo-minimarks i {
+  width: 8px;
+  height: 8px;
+  border-radius: 3px;
+  background: var(--g-line);
+}
+
+.geo-days {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.88rem;
+}
+.geo-days caption {
+  margin-bottom: 8px;
+  font-family: var(--g-mono);
+  font-size: 0.66rem;
+  letter-spacing: 0.14em;
+  text-align: left;
+  text-transform: uppercase;
+  color: var(--g-faint);
+}
+.geo-days th,
+.geo-days td {
+  padding: 8px 0;
+  border-top: 1px solid var(--g-line);
+  font-weight: 400;
+  text-align: right;
+  white-space: nowrap;
+}
+.geo-days thead th {
+  padding-top: 0;
+  border-top: 0;
+  font-family: var(--g-mono);
+  font-size: 0.66rem;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--g-faint);
+}
+.geo-days th:first-child {
+  text-align: left;
+  color: var(--g-soft);
+}
+.geo-days th + th,
+.geo-days td {
+  width: 5.2em;
+}
+.geo-days td {
+  font-family: var(--g-display);
+  font-size: 1rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--g-soft);
+}
+.geo-days td.is-lead {
+  color: var(--g-good);
+}
+.geo-days td.is-tied {
+  color: var(--g-gold);
+}
+.geo-days td.is-none {
+  font-weight: 400;
+  color: var(--g-faint);
+}
+.geo-days .geo-index {
+  margin-right: 6px;
+}
+
+.geo-board-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--g-line);
+  font-size: 0.8rem;
+  color: var(--g-faint);
+}
+.geo-board-choice {
+  display: inline-flex;
+  gap: 18px;
+}
+.geo .geo-link {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  min-height: 36px;
+  font-family: var(--g-display);
+  font-size: 0.86rem;
+  font-weight: 500;
+  color: var(--g-soft);
+  text-decoration: underline;
+  text-decoration-color: var(--g-line);
+  text-underline-offset: 4px;
+  transition: color 0.2s ease;
+}
+.geo .geo-link:hover {
+  color: var(--g-paper);
+}
+
+/* Signed out: one line and a button, not a whole card. */
+.geo-join {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 16px 18px;
+  border-radius: 22px;
+  border: 1px dashed rgba(238, 242, 233, 0.22);
+  background: rgba(11, 18, 38, 0.42);
+}
+.geo-join h2 {
+  margin: 0 0 4px;
+  font-family: var(--g-display);
+  font-size: 1.12rem;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+.geo-join .geo-btn {
+  flex: none;
+}
+
+/* The day's head to head, under the score on the results. */
+.geo-duel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.geo-duel-line {
+  margin: 0;
+  font-family: var(--g-display);
+  font-size: 1.12rem;
+  font-weight: 500;
+  letter-spacing: -0.02em;
+}
+
+/* ------------------------------------------------------------ sign-in -- */
+/* The sheet (account/Sheet.jsx) and Clerk's form inside it (account/Door.jsx).
+   It stops above the on-screen keyboard, so the field being typed in shows. */
+
+.geo-door {
+  position: absolute;
+  inset: 0 0 var(--g-kb, 0px) 0;
+  z-index: 20;
+  display: grid;
+  place-items: end center;
+}
+.geo .geo-door-veil {
+  position: absolute;
+  inset: 0 0 calc(var(--g-kb, 0px) * -1) 0;
+  width: 100%;
+  background: rgba(4, 7, 15, 0.74);
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+  cursor: default;
+}
+.geo-door-sheet {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: 100%;
+  max-width: 480px;
+  max-height: 100%;
+  padding: 20px 18px calc(22px + var(--g-safe-bottom));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  border-radius: 26px 26px 0 0;
+  border: 1px solid var(--g-line);
+  border-bottom: 0;
+  background: #0b1226;
+  box-shadow: 0 -24px 80px rgba(0, 0, 0, 0.5);
+  outline: none;
+  /* The page turns text selection off; a form needs it back to be typed in. */
+  -webkit-user-select: text;
+  user-select: text;
+}
+.geo-door-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.geo-door-head h2 {
+  margin: 6px 0 0;
+  font-family: var(--g-display);
+  font-size: 1.7rem;
+  font-weight: 600;
+  letter-spacing: -0.03em;
+}
+.geo-door-wait {
+  margin: 22px 0;
+  font-family: var(--g-mono);
+  font-size: 0.72rem;
+  letter-spacing: 0.16em;
+  text-align: center;
+  text-transform: uppercase;
+  color: var(--g-soft);
+}
+.geo-door-clerk {
+  display: flex;
+  justify-content: center;
+  min-height: 300px;
+}
+/* Under 16px, iOS zooms the whole page in on a focused field and leaves it there. */
+.geo-door-clerk input {
+  font-size: 16px !important;
+}
+.geo-door-note {
+  margin: 0;
+  padding: 14px 16px;
+  border-radius: 16px;
+  border: 1px solid var(--g-line);
+  background: rgba(238, 242, 233, 0.05);
+  font-size: 0.92rem;
+  line-height: 1.5;
+  color: var(--g-soft);
+}
+.geo-door-note p {
+  margin: 0;
+}
+.geo-door-note b {
+  font-family: var(--g-display);
+  font-weight: 600;
+  color: var(--g-paper);
+}
+.geo-door-note code {
+  font-family: var(--g-mono);
+  font-size: 0.8rem;
+}
+.geo-door-note .geo-door-id {
+  display: block;
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(238, 242, 233, 0.08);
+  color: var(--g-paper);
+  overflow-wrap: anywhere;
+  -webkit-user-select: all;
+  user-select: all;
+}
+.geo-door-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 14px;
+}
+
 /* ------------------------------------------------------------- wide -- */
 /* Laptop and up: the column sits on the left, the globe on the right. */
 
 @media (min-width: 900px) and (min-aspect-ratio: 23/20) {
+  /* The scroller is only as wide as the column, so the globe beside it keeps its drags. */
+  .geo-home,
+  .geo-done {
+    inset: 0 auto var(--g-cut, 0px) 0;
+    width: calc(clamp(28px, 5vw, 96px) + min(46vw, 620px) + 28px);
+  }
+  .geo-home::before,
+  .geo-done::before {
+    display: none;
+  }
+  .geo-door {
+    place-items: center;
+  }
+  .geo-door-sheet {
+    max-height: calc(100% - 48px);
+    padding: 24px;
+    border-radius: 26px;
+    border-bottom: 1px solid var(--g-line);
+    box-shadow: 0 30px 90px rgba(0, 0, 0, 0.55);
+  }
+
   .geo-home-inner,
   .geo-done-inner {
     justify-content: center;
@@ -1136,7 +1507,7 @@
     font-size: clamp(6rem, 11vw, 10rem);
   }
   .geo-recap {
-    max-height: 34vh;
+    max-height: calc(var(--g-vh, 1vh) * 34);
     overflow-y: auto;
   }
 
@@ -1194,7 +1565,8 @@
   .geo-meter-fill,
   .geo .geo-btn,
   .geo .geo-round-btn,
-  .geo-tries li {
+  .geo-tries li,
+  .geo-versus-row {
     transition-duration: 0.01s;
   }
 }

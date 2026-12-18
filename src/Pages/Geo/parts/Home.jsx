@@ -3,11 +3,13 @@ import { REGIONS } from "../data/countries.mjs";
 import { DAILY_LENGTH, MAX_DAILY, scoreOf, squares } from "../core/game.mjs";
 import { deckNoun } from "../core/copy.mjs";
 import { Countdown, EASE, IconNext, Kinetic } from "./bits";
+import Board from "./Board";
 
 /*
  * The front of Geo: the title beside a turning globe, and the two ways in.
  * 01 is the daily ten; 02 is training, with its deck and region chosen here.
  * Picking a region lights it on the globe behind (Geo.jsx does the lighting).
+ * 03 is the scoreboard, once someone has signed in (parts/Board.jsx).
  */
 
 const DECKS = [
@@ -16,7 +18,7 @@ const DECKS = [
   { key: "mixed", name: "Both" },
 ];
 
-const Home = ({ number, record, stats, deck, region, mastered, nextAt, ready, onDaily, onTrain, onDeck, onRegion, onNewDay }) => {
+const Home = ({ number, today, record, stats, deck, region, mastered, nextAt, ready, account, board, onDaily, onTrain, onDeck, onRegion, onNewDay, onSignIn, onSignOut }) => {
   const reduce = useReducedMotion();
   const done = Boolean(record?.done);
   const started = !done && Boolean(record?.marks.length || record?.picks.length);
@@ -129,8 +131,10 @@ const Home = ({ number, record, stats, deck, region, mastered, nextAt, ready, on
           </motion.article>
         </div>
 
+        <Board account={account} board={board} today={today} onSignIn={onSignIn} onSignOut={onSignOut} motionProps={rise(4)} />
+
         {stats.played > 0 && (
-          <motion.dl className="geo-stats" {...rise(4)}>
+          <motion.dl className="geo-stats" {...rise(5)}>
             <div>
               <dt>Dailies</dt>
               <dd>{stats.played}</dd>
