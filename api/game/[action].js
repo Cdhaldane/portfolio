@@ -12,13 +12,22 @@
 //
 // NIGHTCAP, the nightly murder mystery (/dashboard/nightcap): every action
 // that starts with "mystery". See api/_lib/mystery-handler.js for the list.
+//
+// Geo, the geography trainer (/geo): the one action "geo", its sign-in and its
+// scoreboard. See api/_lib/geo-handler.js.
 const hymn = require("../_lib/handlers/hymn.js");
 
-// Loaded on first use, so the Hymn board never pays for (or breaks on) NIGHTCAP's modules.
+// Loaded on first use, so the Hymn board never pays for (or breaks on) the others' modules.
 let mystery;
+let geo;
 
 module.exports = (req, res) => {
-  if (!String((req.query && req.query.action) || "").startsWith("mystery")) return hymn(req, res);
+  const action = String((req.query && req.query.action) || "");
+  if (action === "geo") {
+    if (!geo) geo = require("../_lib/handlers/geo.js");
+    return geo(req, res);
+  }
+  if (!action.startsWith("mystery")) return hymn(req, res);
   if (!mystery) mystery = require("../_lib/handlers/mystery.js");
   return mystery(req, res);
 };
