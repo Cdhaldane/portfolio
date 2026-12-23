@@ -74,6 +74,8 @@ const Acta = lazy(() => import("./Pages/Acta/Acta"));
 // Hidden geography trainer (/geo): a globe, a daily ten and unlimited training.
 // three.js and the atlas load inside the page, behind its first paint.
 const Geo = lazy(() => import("./Pages/Geo/Geo"));
+// Hidden car diagnosis (/car): fault codes and live values over Web Bluetooth.
+const Car = lazy(() => import("./Pages/Car/Car"));
 // Dev-only design preview (mock data, no auth) — dead-code eliminated from
 // production builds by the NODE_ENV check at the route below.
 const BudgetPreview =
@@ -142,6 +144,7 @@ const App = () => {
             </Route>
             <Route path="/acta/*" element={<Acta />} />
             <Route path="/geo" element={<Geo />} />
+            <Route path="/car" element={<Car />} />
             {BudgetPreview && (
               <Route path="/budgetter-preview" element={<BudgetPreview />} />
             )}

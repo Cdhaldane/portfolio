@@ -90,6 +90,7 @@
     "test:api": "node --test api/_lib/*.test.js",
     "test:car": "node --test src/Pages/Garage/car/model.test.mjs",
     "test:geo": "node --test \"src/Pages/Geo/**/*.test.mjs\"",
+    "test:obd": "node --test \"src/Pages/Car/**/*.test.mjs\"",
     "acta": "node scripts/acta.js",
     "mystery": "node scripts/mystery.js",
     "eject": "react-scripts eject",

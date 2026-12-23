@@ -1,0 +1,215 @@
+import { hex2, hex3, i16, u16 } from "./bytes.mjs";
+
+/*
+ * The two cars: which control units they have, how each can be reached, and
+ * what is worth checking.
+ *
+ * A route is a way to reach a unit. Its key is what gets remembered once one
+ * works:
+ *   obd    the emission codes every car has: services 03, 07 and 0A
+ *   uds    UDS on CAN
+ *   kwp    KWP2000 on CAN
+ *   tp20   KWP2000 over VW TP 2.0
+ *   kline  KWP2000 on the K-line, with a slow or a fast start
+ */
+export const obd = { kind: "obd" };
+export const uds = (tx, rx = tx + 0x6a) => ({ kind: "uds", tx, rx });
+export const kwpCan = (tx, rx) => ({ kind: "kwp", tx, rx });
+export const tp20 = (address) => ({ kind: "tp20", address });
+export const kline = (address, fast) => ({ kind: "kline", address, fast });
+
+export function routeKey(r) {
+  if (r.kind === "obd") return "obd";
+  if (r.kind === "tp20") return `tp20:${hex2(r.address)}`;
+  if (r.kind === "kline") return `${r.fast ? "kf" : "k5"}:${hex2(r.address)}`;
+  return `${r.kind}:${hex3(r.tx)}:${hex3(r.rx)}`;
+}
+
+export function routeLabel(r) {
+  if (r.kind === "obd") return "OBD-II";
+  if (r.kind === "uds") return `UDS on CAN (${hex3(r.tx)})`;
+  if (r.kind === "kwp") return `KWP2000 on CAN (${hex3(r.tx)})`;
+  if (r.kind === "tp20") return "TP 2.0 on CAN";
+  return r.fast ? "K-line, fast start" : "K-line, slow start";
+}
+
+/** The route behind a remembered key, or null when it makes no sense. */
+export function parseRoute(key) {
+  const [kind, ...rest] = String(key).split(":");
+  const n = rest.map((h) => (/^[0-9A-F]{2,3}$/.test(h) ? parseInt(h, 16) : NaN));
+  if (n.some(Number.isNaN)) return null;
+  if (kind === "obd" && n.length === 0) return obd;
+  if (kind === "uds" && n.length === 2) return uds(n[0], n[1]);
+  if (kind === "kwp" && n.length === 2) return kwpCan(n[0], n[1]);
+  if (kind === "tp20" && n.length === 1) return tp20(n[0]);
+  if ((kind === "k5" || kind === "kf") && n.length === 1) return kline(n[0], kind === "kf");
+  return null;
+}
+
+/**
+ * id          the two-digit VW address, or a name for units found by the search
+ * onlyParked  opening a session can switch the unit's function off for a moment
+ */
+const unit = (id, name, routes, extra = {}) => ({ id, name, routes, onlyParked: false, hint: null, ...extra });
+
+// --- 2017 Golf R (Mk7, MQB) -----------------------------------------------------------------
+// Units speak UDS on 11-bit CAN and answer on request + 6A. Addresses: opendbc, OVMS and OBDb, as
+// collected by Caruspex. The identifiers below have recorded answers from 2017 Golfs in OBDb.
+
+/** A live value read from a unit other than through OBD-II. `need` is how many bytes it takes. */
+const did = (key, name, u, tx, id, low, high, need, decode) => ({
+  key,
+  name,
+  unit: u,
+  tx,
+  rx: tx + 0x6a,
+  did: id,
+  low,
+  high,
+  decode: (d) => (d.length < need ? null : decode(d)),
+});
+
+const wheel = (d) => u16(d, 0) / 10;
+const brakeTemp = (at) => (d) => i16(d, at) * 0.5;
+
+export const GOLF = {
+  id: "golf",
+  name: "Golf R",
+  detail: "2017 · 2.0 TSI · DQ250",
+  modules: [
+    unit("OBD", "Emission codes", [obd]),
+    unit("01", "Engine", [uds(0x7e0, 0x7e8)]),
+    unit("02", "DSG gearbox", [uds(0x7e1, 0x7e9)]),
+    unit("03", "Brakes (ABS/ESC)", [uds(0x713)]),
+    unit("08", "Climate control", [uds(0x746)]),
+    unit("09", "Central electronics", [uds(0x70e)]),
+    unit("13", "Front radar (ACC, Front Assist)", [uds(0x757)]),
+    unit("15", "Airbag", [uds(0x715)], { hint: "Shares the clock spring with the wheel buttons" }),
+    unit("16", "Steering column (J527)", [uds(0x70c)], { hint: "Wheel buttons and clock spring. Main suspect when those cut out" }),
+    unit("17", "Instrument cluster", [uds(0x714)]),
+    unit("19", "Gateway (J533)", [uds(0x710)], { hint: "Records which units dropped off the bus" }),
+    unit("22", "All-wheel drive (Haldex)", [uds(0x70f)]),
+    unit("42", "Driver door", [uds(0x74a)]),
+    unit("44", "Power steering", [uds(0x712)]),
+    unit("52", "Passenger door", [uds(0x74b)]),
+    unit("5F", "Infotainment", [uds(0x773)]),
+    unit("A5", "Front camera (Lane Assist)", [uds(0x74f)]),
+  ],
+  signals: [
+    did("batv", "Battery voltage (gateway)", "V", 0x710, 0x2a07, 9, 16, 2, (d) => u16(d, 0) / 1000 + 4),
+    did("bata", "Battery current", "A", 0x710, 0x2a09, -100, 100, 4, (d) => ((u16(d, 0) << 16) | u16(d, 2)) / 1000),
+    did("batt", "Battery temperature", "°C", 0x710, 0x2a0b, -40, 80, 1, (d) => d[0] - 40),
+    did("batsoc", "Battery charge", "%", 0x710, 0x2a0c, 0, 100, 1, (d) => d[0]),
+    did("batr", "Battery resistance", "mΩ", 0x710, 0x2a0e, 0, 20, 1, (d) => d[0] / 5),
+    did("wfl", "Wheel speed, front left", "km/h", 0x713, 0x1800, 0, 200, 2, wheel),
+    did("wfr", "Wheel speed, front right", "km/h", 0x713, 0x1801, 0, 200, 2, wheel),
+    did("wrl", "Wheel speed, rear left", "km/h", 0x713, 0x1802, 0, 200, 2, wheel),
+    did("wrr", "Wheel speed, rear right", "km/h", 0x713, 0x1803, 0, 200, 2, wheel),
+    did("bfl", "Brake temperature, front left", "°C", 0x713, 0x180c, 0, 600, 3, brakeTemp(1)),
+    did("bfr", "Brake temperature, front right", "°C", 0x713, 0x180c, 0, 600, 5, brakeTemp(3)),
+    did("brl", "Brake temperature, rear left", "°C", 0x713, 0x180c, 0, 600, 7, brakeTemp(5)),
+    did("brr", "Brake temperature, rear right", "°C", 0x713, 0x180c, 0, 600, 9, brakeTemp(7)),
+    did("cabin", "Cabin temperature", "°C", 0x746, 0x2613, -20, 60, 2, (d) => i16(d, 0) / 10),
+    did("evapt", "A/C, after evaporator", "°C", 0x746, 0x2612, -20, 60, 1, (d) => ((d[0] << 24) >> 24) * 0.333),
+    did("refp", "A/C refrigerant pressure", "bar", 0x746, 0x2605, 0, 35, 1, (d) => d[0] / 5),
+    did("flapl", "Blend flap, left", "%", 0x746, 0x2622, 0, 100, 3, (d) => d[2] / 2),
+    did("flapr", "Blend flap, right", "%", 0x746, 0x2626, 0, 100, 3, (d) => d[2] / 2),
+  ],
+  // What a code tends to mean on this car, by how it starts.
+  known: [
+    ["U0212", "Somebody lost contact with the steering column module (J527). It handles the wheel buttons."],
+    ["U112E", "No description found. Probably follows from the same dropout as U0212."],
+    ["B116F", "KESSY antenna in the driver handle."],
+    ["B1170", "KESSY antenna in the passenger handle. Unplug the handle, clear, rescan: 'open' means the handle, still 'short to ground' means the door wiring."],
+    ["U1011", "Low voltage entry. Only matters if it comes back."],
+    ["C1081", "Common with aftermarket headlights that are not coded (left)."],
+    ["C1082", "Common with aftermarket headlights that are not coded (right)."],
+    ["U10BA", "Local data bus. Common with aftermarket headlights."],
+    ["C1035", "Front right level sensor, used for headlight levelling."],
+    ["B108D", "Passenger blend door jammed: that side does not blow cold."],
+    ["P0420", "Expected with a high-flow cat."],
+    ["P3018", "Exhaust flap N321. Check the connectors at the rear."],
+    ["P3019", "Exhaust flap N321. Check the connectors at the rear."],
+    ["P3022", "Exhaust flap N322. Check the connectors at the rear."],
+    ["P3023", "Exhaust flap N322. Check the connectors at the rear."],
+  ],
+  defaultGauges: ["rpm", "speed", "map", "ect", "iat", "batv"],
+  tasks: [
+    { job: "watch", title: "Catch the dropouts", why: "Shows which module goes silent first, over a whole drive." },
+    { job: "faultNow", title: "It's happening right now", why: "Reads the modules involved while the fault is live. Don't switch off first." },
+    { job: "handle", title: "Passenger door handle", why: "Tells a bad KESSY handle from bad door wiring." },
+    { job: "charge", title: "Charging voltage", why: "Checks the alternator with the engine running." },
+  ],
+  warning: null,
+};
+
+// --- 2009 Cayenne S (957) -------------------------------------------------------------------
+// Related to the Touareg 7L, whose ABS and level control speak KWP2000. Which way the Cayenne's units
+// answer is not documented anywhere I found, so each one gets every way this adapter has, cheapest
+// first. Owners report some units only on OBD pin 3, which no ELM327 connects.
+
+const cayenne = (address, name, more = [], extra = {}) =>
+  unit(hex2(address), name, [tp20(address), ...more, kline(address, false), kline(address, true)], extra);
+
+const PIN3 = "Owners report this unit on OBD pin 3, which this kind of adapter does not have";
+
+export const CAYENNE = {
+  id: "cayenne",
+  name: "Cayenne S",
+  detail: "2009 · 957 · 4.8 V8",
+  modules: [
+    unit("OBD", "Emission codes", [obd]),
+    unit("01", "Engine", [uds(0x7e0, 0x7e8), kwpCan(0x7e0, 0x7e8), tp20(0x01), kline(0x01, false), kline(0x01, true)], {
+      hint: "Its emission codes are listed separately",
+    }),
+    unit("02", "Tiptronic gearbox", [uds(0x7e1, 0x7e9), kwpCan(0x7e1, 0x7e9), tp20(0x02), kline(0x02, false), kline(0x02, true)], {
+      hint: "Also logs wheel speed faults on some Cayennes",
+    }),
+    cayenne(0x03, "Brakes (ABS/PSM)", [uds(0x713), kwpCan(0x713, 0x77d)], { onlyParked: true, hint: "Names the wheel behind the ABS light" }),
+    cayenne(0x34, "Air suspension", [uds(0x755), kwpCan(0x755, 0x7bf)], { onlyParked: true }),
+    cayenne(0x15, "Airbag", [uds(0x715)]),
+    cayenne(0x16, "Steering wheel"),
+    cayenne(0x17, "Instrument cluster", [uds(0x714)], { hint: PIN3 }),
+    cayenne(0x19, "Gateway", [uds(0x710)]),
+    cayenne(0x22, "Transfer case", [], { hint: PIN3 }),
+    cayenne(0x05, "Keyless access"),
+    cayenne(0x08, "Climate control", [uds(0x746)]),
+    cayenne(0x09, "Central electronics", [uds(0x70e)]),
+    cayenne(0x36, "Driver seat"),
+    cayenne(0x06, "Passenger seat"),
+    cayenne(0x46, "Central convenience", [], { hint: PIN3 }),
+    cayenne(0x65, "Tyre pressure", [uds(0x70b)]),
+    cayenne(0x69, "Trailer"),
+    cayenne(0x6d, "Tailgate"),
+    cayenne(0x76, "Park assist", [uds(0x70a)]),
+  ],
+  signals: [],
+  known: [
+    ["P1373", "Valve lift, bank 1. Compare the fuel trims of both banks before buying solenoids."],
+    ["P0421", "Expected with aftermarket cats."],
+    ["P0431", "Expected with aftermarket cats."],
+    ["P0441", "EVAP. Start with the gas cap seal."],
+    ["P0455", "EVAP. Start with the gas cap seal."],
+    ["P2181", "Often the thermostat. The thermostat test here checks it."],
+  ],
+  defaultGauges: ["rpm", "ect", "vpwr", "stft1", "stft2", "speed"],
+  tasks: [
+    { job: "brakes", title: "ABS and PSM lights", why: "Reads which wheel the brake unit blames, then compares all four sensors on the lift." },
+    { job: "level", title: "Air suspension", why: "Reads why it reports a chassis system failure." },
+    { job: "charge", title: "Charging voltage", why: "Low voltage alone can upset PSM and the air suspension." },
+    { job: "trims", title: "Valve lift, bank 1", why: "Compares the fuel trims of both banks for P1373." },
+    { job: "thermostat", title: "Thermostat", why: "Logs the coolant temperature on the highway for P2181." },
+  ],
+  warning: "Noise from one corner together with the ABS light can be a failing wheel bearing. Don't drive it until that corner has been checked on a lift.",
+};
+
+export const CARS = [CAYENNE, GOLF];
+export const carById = (id) => CARS.find((c) => c.id === id) || GOLF;
+export const knownNote = (car, code) => car.known.find(([start]) => code.startsWith(start))?.[1] || null;
+
+/** Whose chassis number this is, or null. */
+export function carOfVin(vin) {
+  if (vin.startsWith("WP1")) return CAYENNE;
+  if (vin.startsWith("WVW") || vin.startsWith("3VW")) return GOLF;
+  return null;
+}

@@ -30,7 +30,7 @@ test("keeps applying the stored theme while hidden", () => {
   expect(document.documentElement.getAttribute("data-theme")).toBe("dark");
 });
 
-test("steps aside on the always-dark Geo page", () => {
-  renderAt("/geo");
+test.each(["/geo", "/car"])("steps aside on the always-dark %s page", (path) => {
+  renderAt(path);
   expect(screen.queryByRole("group", { name: "Colour theme" })).toBeNull();
 });

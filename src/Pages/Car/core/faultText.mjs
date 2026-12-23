@@ -1,0 +1,205 @@
+import { knownNote } from "./cars.mjs";
+
+/*
+ * Fault code meanings: the bundled table (public/assets/car/dtc.txt), then
+ * failure types and the old VW numbers.
+ *
+ * A line of the table is brand, code, text and "c" when more than one source
+ * agrees on it. The brand is G for a generic code, V for VW, P for Porsche.
+ */
+
+/** Faults of the brake unit. The first four are the wheel sensors. */
+const BRAKES = {
+  283: "Wheel speed sensor, front left (G47)",
+  285: "Wheel speed sensor, front right (G45)",
+  287: "Wheel speed sensor, rear right (G44)",
+  290: "Wheel speed sensor, rear left (G46)",
+  526: "Brake light switch (F)",
+  778: "Steering angle sensor (G85)",
+  1130: "ABS operation: implausible signal",
+  1201: "ABS hydraulic pump supply",
+  1276: "ABS hydraulic pump (V64)",
+  1279: "Longitudinal acceleration sensor (G251)",
+  1423: "Lateral acceleration sensor (G200)",
+  1435: "Brake pressure sensor (G201)",
+};
+
+const LEVEL = {
+  1437: "Ride height: control position not learned",
+};
+
+const SHARED = {
+  532: "Supply voltage (terminal 30)",
+  668: "Supply voltage (terminal 30)",
+  1044: "Control unit incorrectly coded",
+  1312: "Drivetrain data bus",
+  1314: "Engine computer: no communication",
+  1315: "Gearbox computer: no communication",
+  1316: "Brake unit: no communication",
+  1317: "Instrument cluster: no communication",
+  1321: "Airbag unit: no communication",
+  1299: "Gateway (J533): data bus interface",
+  65535: "Internal control unit fault",
+};
+
+/** Codes the table lacks, worded from what scans of these cars said. */
+const OWN = {
+  B116F: "Keyless access antenna, driver side",
+  B1170: "Keyless access antenna, passenger side",
+  C1081: "Left headlight power output stage",
+  C1082: "Right headlight power output stage",
+  B1775: "Door entry lights",
+  P1373: "Valve lift control, bank 1",
+  P3018: "Exhaust flap valve 1 (N321), short to ground",
+  P3019: "Exhaust flap valve 1 (N321), open circuit",
+  P3022: "Exhaust flap valve 2 (N322), short to ground",
+  P3023: "Exhaust flap valve 2 (N322), open circuit",
+};
+
+/** The last byte of a UDS code: how it failed. */
+const FAILURE_TYPES = Object.fromEntries(
+  `
+01 general electrical failure
+02 general signal failure
+04 internal failure
+06 algorithm based failure
+07 mechanical failure
+08 bus signal or message failure
+09 component failure
+11 circuit short to ground
+12 circuit short to battery
+13 circuit open
+14 circuit short to ground or open
+15 circuit short to battery or open
+16 voltage below threshold
+17 voltage above threshold
+18 current below threshold
+19 current above threshold
+1A resistance below threshold
+1B resistance above threshold
+1C voltage out of range
+1D current out of range
+1E resistance out of range
+1F intermittent
+21 signal amplitude too low
+22 signal amplitude too high
+23 signal stuck low
+24 signal stuck high
+25 signal waveform wrong
+26 signal changes too slowly
+27 signal changes too fast
+28 signal offset out of range
+29 signal invalid
+2A signal stuck in range
+2F signal erratic
+31 no signal
+36 signal frequency too low
+37 signal frequency too high
+38 signal frequency incorrect
+41 checksum failure
+42 memory failure
+44 data memory failure
+45 program memory failure
+46 calibration memory failure
+47 watchdog failure
+48 supervision software failure
+49 internal electronic failure
+4A wrong component installed
+4B over temperature
+51 not programmed
+52 not activated
+53 deactivated
+54 missing calibration
+55 not configured
+56 invalid configuration
+57 incompatible software
+61 signal calculation failure
+62 signal comparison failure
+63 protection time-out
+64 signal implausible
+65 too few signal transitions
+66 too many signal transitions
+67 signal wrong after event
+71 actuator stuck
+72 actuator stuck open
+73 actuator stuck closed
+74 actuator slipping
+75 emergency position not reachable
+76 wrong mounting position
+77 commanded position not reachable
+78 alignment incorrect
+79 mechanical linkage failure
+7A leak
+7B low fluid level
+81 invalid data received
+82 message counter not updated
+83 message protection value wrong
+84 signal below allowed range
+85 signal above allowed range
+86 invalid signal
+87 missing message
+88 bus off
+92 performance or incorrect operation
+93 no operation
+94 unexpected operation
+95 incorrect assembly
+96 internal component failure
+97 operation blocked
+98 over temperature
+`
+    .trim()
+    .split("\n")
+    .map((l) => [l.slice(0, 2), l.slice(3)]),
+);
+
+/** From 16384 up a VW fault number is a P-code in disguise. */
+export function numberToPCode(n) {
+  const v = n - 16384;
+  if (v < 0 || v >= 4096 || v % 1024 > 999) return null;
+  return `P${Math.floor(v / 1024)}${String(v % 1024).padStart(3, "0")}`;
+}
+
+export class FaultText {
+  constructor(text = "") {
+    this.table = new Map();
+    this.load(text);
+  }
+
+  get loaded() {
+    return this.table.size > 0;
+  }
+
+  /** Can come after the first questions: until then a code simply has no description. */
+  load(text) {
+    for (const line of text.split(/\r?\n/)) {
+      const p = line.split("\t");
+      if (p.length === 4) this.table.set(p[0] + p[1], [p[2], p[3] === "c"]);
+    }
+  }
+
+  /** @param code five characters ("P0420") or seven with the failure type ("B116F13") */
+  describe(code, car) {
+    const base = code.slice(0, 5);
+    const entry =
+      this.table.get((car.id === "cayenne" ? "P" : "V") + base) || this.table.get(`G${base}`) || (OWN[base] ? [OWN[base], true] : null);
+    const type = code.length === 7 ? FAILURE_TYPES[code.slice(5)] : null;
+    const text = !entry ? "No description on file" : entry[1] ? entry[0] : `${entry[0]} (from one source)`;
+    return type ? `${text}: ${type}` : text;
+  }
+
+  /**
+   * VW fault number of a KWP2000 unit, as [code, text]. Below 16384 its meaning depends on the unit, so
+   * the brake numbers are only used for the brakes.
+   */
+  describeNumber(number, moduleId, car) {
+    const p = numberToPCode(number);
+    if (p) return [p, this.describe(p, car)];
+    const own = moduleId === "03" ? BRAKES[number] : moduleId === "34" ? LEVEL[number] : null;
+    return [String(number).padStart(5, "0"), own || SHARED[number] || "No description on file"];
+  }
+
+  /** A fault as the screens and reports want it. */
+  fault(code, text, status, active, raw, car) {
+    return { code, text, status, active, raw, note: knownNote(car, code) };
+  }
+}

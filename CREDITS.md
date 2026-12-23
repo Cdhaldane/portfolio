@@ -74,3 +74,41 @@ Fetched and hashed by `pipeline/vendor.mjs`; the exact bytes in use are pinned
 in `art-recipes/sources.lock.json`.
 
 <!-- END:asset-sources -->
+
+## Car diagnosis page (`/car`)
+
+Hand-maintained.
+
+- **[OBDb](https://github.com/OBDb)**, [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/):
+  the Golf data identifiers in `src/Pages/Car/core/cars.mjs` and the recorded
+  answers in `src/Pages/Car/core/protocol.test.mjs`, from
+  [Volkswagen-Golf](https://github.com/OBDb/Volkswagen-Golf) and
+  [Porsche-Cayenne](https://github.com/OBDb/Porsche-Cayenne). A selection,
+  rewritten as JavaScript definitions; those parts stay under CC BY-SA 4.0.
+- **[Caruspex](https://github.com/SenseiIssei/Caruspex)**, MIT: the fault texts
+  in `public/assets/car/dtc.txt` (converted), the failure types in
+  `src/Pages/Car/core/faultText.mjs`, and several module addresses in `cars.mjs`.
+
+```text
+MIT License
+
+Copyright (c) 2026 SenseiIssei
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```

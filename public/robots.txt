@@ -7,5 +7,6 @@ Disallow: /gallows-hymn
 Disallow: /hymn
 Disallow: /bowler
 Disallow: /geo
+Disallow: /car
 
 Sitemap: https://charliehaldane.ca/sitemap.xml
