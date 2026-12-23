@@ -4,7 +4,9 @@ import { bytesOf, hexToBytes, u16 } from "./bytes.mjs";
 import { CARS, GOLF, parseRoute, routeKey } from "./cars.mjs";
 import { klinePayload, oddParity, parseFrames } from "./elm.mjs";
 import { BlockedRequest } from "./errors.mjs";
-import { check, checkAt } from "./guard.mjs";
+import {
+  CLEAR, Permit, check, checkAt, mayChange, permitKwpBasic, permitKwpOutputs, permitOutput, permitOutputSearch, permitRoutine, permitWrite,
+} from "./guard.mjs";
 import { assemble } from "./isotp.mjs";
 import { parseBlock, parseKwpFaults } from "./kwp.mjs";
 import { PID_BY_KEY, parseCodes, supported } from "./obd.mjs";
@@ -27,13 +29,59 @@ test("the guard refuses everything that writes or moves something", () => {
   assert.throws(() => check(bytesOf()), BlockedRequest);
   assert.throws(() => check(bytesOf(0x14, 0xff, 0xff, 0xff)), BlockedRequest);
   assert.throws(() => check(bytesOf(0x04)), BlockedRequest);
-  // Only a real `true` opens the way to clearing, not whatever ends up in that argument.
-  assert.throws(() => check(bytesOf(0x04), 1000), BlockedRequest);
+  // Only a real permit opens the way, not whatever ends up in that argument.
+  for (const fake of [true, 1000, {}, { allows: () => true, everywhere: true }]) assert.throws(() => check(bytesOf(0x04), fake), BlockedRequest);
 });
 
 test("the guard lets reading through", () => {
   for (const p of ["1902AE", "22F187", "3E00", "1089", "03", "0104"]) check(hexToBytes(p));
-  check(bytesOf(0x14, 0xff, 0), true);
+  check(bytesOf(0x14, 0xff, 0), CLEAR);
+});
+
+/** Which of these requests a permit lets through to a unit. */
+const passes = (permit, tx, list) =>
+  list.filter((h) => {
+    try {
+      check(hexToBytes(h), permit, tx);
+      return true;
+    } catch (e) {
+      assert.ok(e instanceof BlockedRequest);
+      return false;
+    }
+  });
+
+/** Requests that would do real damage. No permit may let any of them through. */
+const NEVER = [
+  "1002", "1060", "1101", "2701", "2711", "280000", "3400440000000000000100", "35", "3601", "37", "3D", "8502", "3101FF00", "3101FF01", "31010203", "2EF19000",
+  "2EF17B200101", "2EF1901122334455667788990011223344556677", "3103FF00",
+];
+
+test("a permit lets through its own job and nothing else", () => {
+  const all = [...NEVER, "14FFFFFF", "04", "1003", "2703", "270400000001", "2704", "2EF199261223", "2EF198010203040506", "2E060001020304", "2E0600010203", "2E060101020304", "31010416", "31020416", "31030416", "3101041601", "31010417", "2F0A1000", "2F0A100301", "2F0A1100", "2F0A110301", "2F0A1001", "2F0A10030102030405", "31B80000", "31B80102", "31B90102", "31BA0102", "32B80102", "31B8003C", "31BA003C", "32B8003C", "31B8003D", "31B9003C", "31BB010300010002", "3B9A"];
+  const login = ["1003", "2703", "270400000001"];
+  assert.deepEqual(passes(null, 0x712, all), []);
+  assert.deepEqual(passes(CLEAR, 0x712, all), ["14FFFFFF", "04"]);
+  assert.deepEqual(passes(permitWrite(0x712, 0x0600, 4), 0x712, all), [...login, "2EF199261223", "2EF198010203040506", "2E060001020304"]);
+  assert.deepEqual(passes(permitRoutine(0x0416), 0x712, all), [...login, "31010416", "31020416", "31030416"]);
+  assert.deepEqual(passes(permitOutputSearch(), 0x70e, all), ["1003", "2F0A1000", "2F0A1100"]);
+  assert.deepEqual(passes(permitOutput(0x0a10), 0x70e, all), ["1003", "2F0A1000", "2F0A100301"]);
+  assert.deepEqual(passes(permitKwpOutputs(), null, all), ["31B80000", "31B80102", "31B90102", "31BA0102", "32B80102"]);
+  assert.deepEqual(passes(permitKwpBasic(60), null, all), ["31B8003C", "31BA003C", "32B8003C"]);
+});
+
+test("identities, odometer, airbag and keyless access have no permit", () => {
+  for (const did of [0xf190, 0xf17c, 0xf199, 0x00be]) assert.throws(() => permitWrite(0x714, did, 17), BlockedRequest);
+  for (const did of [0x2203, 0x02bd, 0x22b8, 0x295a]) assert.throws(() => permitWrite(0x714, did, 3), BlockedRequest);
+  permitWrite(0x710, 0x2203, 3); // elsewhere the number means something else
+  for (const id of [0xff00, 0x0203]) assert.throws(() => permitRoutine(id), BlockedRequest);
+  for (const tx of [0x715, 0x732]) {
+    assert.deepEqual(passes(permitWrite(tx, 0x0600, 4), tx, ["1003", "2703", "2E060001020304"]), []);
+    assert.deepEqual(passes(CLEAR, tx, ["14FFFFFF"]), ["14FFFFFF"]);
+  }
+  const airbags = CARS.flatMap((c) => c.modules).filter((m) => m.id === "15");
+  assert.equal(airbags.length, 2);
+  for (const r of airbags.flatMap((m) => m.routes)) assert.equal(mayChange(r), false, routeKey(r));
+  assert.ok(Object.isFrozen(new Permit("x", () => false)));
 });
 
 test("the terminal knows only harmless commands", () => {
@@ -94,7 +142,7 @@ test("recorded Cayenne answers", () => {
 });
 
 test("short answers have no value instead of a wrong one", () => {
-  for (const s of GOLF.signals) assert.equal(s.decode(bytesOf()), null, s.key);
+  for (const s of GOLF.signals) if (!s.from) assert.equal(s.decode(bytesOf()), null, s.key);
 });
 
 test("incomplete messages are dropped", () => {
@@ -126,4 +174,40 @@ test("K-line framing", () => {
   assert.deepEqual(klinePayload(hexToBytes("82F1035089CF")), hexToBytes("5089"));
   assert.deepEqual(klinePayload(hexToBytes("80F103025089CF")), hexToBytes("5089"));
   assert.equal(klinePayload(hexToBytes("85F10350")), null);
+});
+
+test("more recorded answers of 2017 Golfs", () => {
+  const of = (key, data) => GOLF.signals.find((s) => s.key === key).decode(hexToBytes(data));
+  near(of("oill", "4A00"), 75.776);
+  near(of("brkp", "00000AFFFFFFFFFD2001"), 0.1);
+  near(of("oilw", "00A7"), 167);
+  near(of("acrpm", "18"), 2400);
+  near(of("acnm", "4D"), 7.7);
+  near(of("fan", "3E"), 24.8);
+  near(of("fant", "37"), 22);
+  near(of("batrest", "24"), 12.6);
+});
+
+test("engine and gearbox values in the scales of SimosTools", () => {
+  const of = (key, data) => GOLF.signals.find((s) => s.key === key).decode(hexToBytes(data));
+  near(of("mapx", "0848"), 212);
+  near(of("kn3", "FE70"), -4);
+  near(of("oilt", "0E70"), 96.4, 0.21);
+  near(of("lamx", "0400"), 1);
+  near(of("lamt", "8000"), 1);
+  near(of("rpmx", "2EE0"), 3000);
+  near(of("dtemp", "FFF6"), -10);
+  near(of("ct1", "1B58"), 350);
+  const boost = GOLF.signals.find((s) => s.key === "boost");
+  near(boost.compute(201, 101), 14.5, 0.01);
+});
+
+test("values, sets and gauges fit together", () => {
+  for (const car of CARS) {
+    const keys = car.signals.map((s) => s.key);
+    assert.equal(new Set(keys).size, keys.length, "a key is used twice");
+    const known = (key) => assert.ok(PID_BY_KEY[key] || car.signals.some((s) => s.key === key), `${car.id}: ${key}`);
+    for (const key of [...car.defaultGauges, ...car.sets.flatMap((s) => s.keys), ...car.signals.flatMap((s) => s.from || [])]) known(key);
+    for (const key of keys) assert.ok(!PID_BY_KEY[key], `${key} is an OBD value too`);
+  }
 });

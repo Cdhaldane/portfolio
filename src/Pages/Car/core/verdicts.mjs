@@ -122,6 +122,79 @@ export function chargeVerdict(volts) {
   return verdict(false, `Charging too high: ${text} V`, "Check the voltage regulator.");
 }
 
+// --- Boost, knock and fuel on a drive --------------------------------------------------------
+
+/** What the drive check reads, by signal key. */
+export const ENGINE_KEYS = ["rpmx", "mapx", "mapt", "boost", "kn1", "kn2", "kn3", "kn4", "misf", "railx", "railt", "oilt"];
+const KNOCK = ["kn1", "kn2", "kn3", "kn4"];
+
+/** The longest stretch in ms during which every sample passes. Longer gaps between samples end it. */
+function longest(samples, passes) {
+  let best = 0;
+  let from = null;
+  let last = null;
+  for (const s of samples) {
+    if (!passes(s) || (last !== null && s.elapsedMs - last > 2500)) from = null;
+    if (passes(s)) {
+      from ??= s.elapsedMs;
+      best = Math.max(best, s.elapsedMs - from);
+    }
+    last = s.elapsedMs;
+  }
+  return best;
+}
+
+/**
+ * Compares what the engine did with what its computer asked for. The limits are rules of thumb, not VW's.
+ *
+ * @param samples [{ elapsedMs, ...a number or null for each of ENGINE_KEYS }]
+ */
+export function engineVerdict(samples) {
+  const has = (s, ...keys) => keys.every((k) => s[k] != null);
+  // A pull is where the computer asks for clearly more than outside pressure.
+  const pull = (s) => has(s, "rpmx", "mapx", "mapt") && s.mapt >= 150 && s.rpmx >= 2500;
+  const found = [];
+
+  const counts = samples.map((s) => s.misf).filter((v) => v != null);
+  const misfires = counts.reduce((n, v, i) => n + (i ? Math.max(0, v - counts[i - 1]) : 0), 0);
+  if (misfires >= 3) found.push(["Misfires", `The misfire counter went up by ${misfires}. Plugs and coils first; a scan names the cylinder.`]);
+
+  if (longest(samples, (s) => has(s, "railx", "railt") && s.railt - s.railx > 25) >= 1500) {
+    found.push(["Fuel pressure too low", "Rail pressure stayed more than 25 bar under its target. High-pressure pump, or too little fuel from the tank."]);
+  }
+  // The turbo needs a moment, so only a lasting gap counts.
+  if (longest(samples, (s) => pull(s) && s.mapt - s.mapx > 20) >= 2500) {
+    found.push(["Boost too low", "Manifold pressure stayed more than 20 kPa (3 psi) under its target. Hoses and clamps, then diverter valve and wastegate."]);
+  }
+  if (longest(samples, (s) => pull(s) && s.mapx - s.mapt > 25) >= 1500) {
+    found.push(["Boost too high", "Manifold pressure stayed more than 25 kPa (3.6 psi) over its target. Look at the wastegate and its actuator."]);
+  }
+  const worst = KNOCK.map((k) => Math.min(0, ...samples.map((s) => s[k] ?? 0)));
+  const deepest = Math.min(...worst);
+  if (deepest <= -5) {
+    const bad = worst.flatMap((v, i) => (v <= deepest / 2 ? [i + 1] : []));
+    found.push(
+      bad.length <= 2
+        ? [`Knock on cylinder ${bad.join(" and ")}`, `Timing was pulled by up to ${-deepest.toFixed(1)}° there and much less on the others. Look at that plug, coil and injector.`]
+        : ["Knock on most cylinders", `Timing was pulled by up to ${-deepest.toFixed(1)}°. Usually fuel with too little octane, or very hot intake air.`],
+    );
+  }
+  if (found.length) return verdict(false, found.map(([title]) => title).join(", "), found.map(([, text]) => text).join(" "));
+
+  if (longest(samples, pull) < 2500) {
+    return verdict(null, "No full pull yet", "Nothing wrong so far. To judge boost it needs about three seconds of full throttle from 2500 rpm in third gear, engine warm.");
+  }
+  if (!samples.some((s) => pull(s) && has(s, ...KNOCK, "railx", "railt"))) {
+    return verdict(null, "Boost follows its target", "Knock or fuel pressure were not reported, so those are not judged.");
+  }
+  const peak = Math.max(...samples.map((s) => s.boost ?? -99));
+  return verdict(
+    true,
+    "The engine does what it is asked",
+    `${peak > 0 ? `Up to ${peak.toFixed(1)} psi of boost, close to its target. ` : ""}Deepest knock correction ${-deepest.toFixed(1)}°, fuel pressure steady, no misfires counted.`,
+  );
+}
+
 // --- The passenger door handle: B1170 before and after unplugging it ------------------------
 
 export const HANDLE_CODE = "B1170";

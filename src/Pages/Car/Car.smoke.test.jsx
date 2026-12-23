@@ -121,13 +121,45 @@ test("Golf: scan, read a fault, clear it after asking", async () => {
   expect(screen.getByText("Earlier scans")).toBeInTheDocument();
 });
 
+/* eslint-disable testing-library/no-container, testing-library/no-node-access -- drawings are hidden from the roles the other tests go by */
+test("the page wears the chosen car's cluster, and the needle sweeps once when the car answers", async () => {
+  const { container } = open();
+  const page = container.querySelector(".tb");
+  const needle = () => container.querySelector(".tb-needle");
+  const at = () => Number(needle().style.getPropertyValue("--p"));
+  const way = () => container.querySelector(".tb-view").style.getPropertyValue("--way");
+  expect(page).toHaveAttribute("data-car", "golf");
+  expect(container.querySelector(".tb-dial")).toHaveClass("is-digital", "is-off");
+  fireEvent.click(button(/Cayenne S/));
+  expect(page).toHaveAttribute("data-car", "cayenne");
+  expect(container.querySelector(".tb-dial")).not.toHaveClass("is-digital");
+  fireEvent.click(button(/Golf R/));
+
+  expect(needle()).not.toHaveClass("is-sweep");
+  expect(at()).toBe(0);
+  await connect();
+  expect(needle()).toHaveClass("is-sweep");
+  await soon(() => expect(at()).toBeGreaterThan(0.2));
+
+  // Screens come from the side of their tab, and coming back is no second ignition.
+  tab("Live");
+  expect(way()).toBe("1");
+  await soon(() => expect(container.querySelectorAll(".tb-gauge.is-dial .tb-needle")).toHaveLength(2));
+  tab("Car");
+  expect(way()).toBe("-1");
+  expect(needle()).not.toHaveClass("is-sweep");
+  fireEvent.click(button("Disconnect"));
+  await soon(() => expect(at()).toBe(0));
+});
+/* eslint-enable testing-library/no-container, testing-library/no-node-access */
+
 test("Live values run while they are looked at, and a recording lands in the tools", async () => {
   open();
   await connect();
   tab("Live");
   await soon(() => expect(screen.getByText(/updates a second/)).toBeInTheDocument());
   const rpm = entry(/Engine speed/);
-  await soon(() => expect(Number(within(rpm).getByText(/^\d+$/).textContent)).toBeGreaterThan(600));
+  await soon(() => expect(Number(within(rpm).getByText(/^\d+$/, { selector: "b" }).textContent)).toBeGreaterThan(600));
   fireEvent.click(button("Record"));
   await soon(() => expect(screen.getByText(/Recording, [2-9]/)).toBeInTheDocument());
   tab("Car");
@@ -140,8 +172,14 @@ test("Live values run while they are looked at, and a recording lands in the too
   await soon(() => expect(screen.getByText(/^SIMULATED-golf-live-/)).toBeInTheDocument());
 
   tab("Live");
+  fireEvent.click(button("Knock"));
+  expect(button("Knock")).toHaveAttribute("aria-pressed", "true");
+  await soon(() => expect(within(entry(/Knock correction, cylinder 3/)).getByText(/^-?\d\.\d$/)).toBeInTheDocument());
   fireEvent.click(button("Choose values"));
   const sheet = screen.getByRole("dialog", { name: "Values to show" });
+  fireEvent.change(within(sheet).getByRole("searchbox", { name: "Filter values" }), { target: { value: "clutch 1" } });
+  expect(within(sheet).getAllByRole("checkbox")).toHaveLength(3);
+  fireEvent.change(within(sheet).getByRole("searchbox", { name: "Filter values" }), { target: { value: "" } });
   fireEvent.click(within(sheet).getByRole("checkbox", { name: /Outside temperature/ }));
   fireEvent.click(within(sheet).getByRole("button", { name: "Done" }));
   expect(screen.getByRole("heading", { name: "Outside temperature" })).toBeInTheDocument();
@@ -149,7 +187,7 @@ test("Live values run while they are looked at, and a recording lands in the too
 });
 
 test("Golf: watching a drive catches the steering column going silent", async () => {
-  runAt(20); // any faster and the simulated dropout is over between two rounds
+  runAt(10); // any faster and the simulated dropout is over before the page has caught up
   open();
   await connect();
   fireEvent.click(button(/Catch the dropouts/));
@@ -188,7 +226,7 @@ test("Cayenne: warning, brakes, wheel speeds", async () => {
 
 test("every guided test opens, and an unknown one falls back to the car", () => {
   const view = open();
-  for (const name of [/Catch the dropouts/, /Passenger door handle/, /Charging voltage/]) {
+  for (const name of [/Catch the dropouts/, /Passenger door handle/, /Boost and knock/, /Charging voltage/]) {
     fireEvent.click(button(name));
     expect(screen.getByText("Connect on the Car tab first.")).toBeInTheDocument();
     fireEvent.click(button("Golf R"));
@@ -207,6 +245,44 @@ test("every guided test opens, and an unknown one falls back to the car", () => 
   expect(button("Simulator")).toBeInTheDocument();
 });
 
+test("codes can be looked up without a car", async () => {
+  open("/car?tab=tools");
+  const box = screen.getByRole("searchbox", { name: "Code or words" });
+  fireEvent.change(box, { target: { value: "p150d" } });
+  await soon(() => expect(screen.getByText("Timing chain stretched")).toBeInTheDocument());
+  expect(screen.getByText(/chain checked before driving on/)).toBeInTheDocument();
+  fireEvent.change(box, { target: { value: "zzzz" } });
+  await soon(() => expect(screen.getByText("Not on the list.")).toBeInTheDocument());
+  expect(button("Explore")).toBeDisabled();
+  expect(within(screen.getByRole("combobox", { name: "Module" })).queryByText("Airbag")).toBeNull();
+});
+
+test("Golf: the boost log runs, says what it sees, and stops", async () => {
+  open();
+  await connect();
+  fireEvent.click(button(/Boost and knock/));
+  fireEvent.click(button("Start logging"));
+  await soon(() => expect(screen.getByText("Boost, highest")).toBeInTheDocument());
+  await soon(() => expect(screen.getByText(/No full pull yet|The engine does what it is asked/)).toBeInTheDocument());
+  tab("Live");
+  expect(screen.getByText(/Something else is running/)).toBeInTheDocument();
+  fireEvent.click(button(/Logging boost and knock/));
+  fireEvent.click(button("Stop"));
+  await soon(() => expect(button("Start logging")).toBeEnabled());
+});
+
+test("exploring a module can be started and stopped", async () => {
+  open();
+  await connect();
+  tab("Tools");
+  fireEvent.change(screen.getByRole("combobox", { name: "Module" }), { target: { value: "22" } });
+  fireEvent.click(button("Explore"));
+  // The simulated car drives and stops in turn: it starts, or says why not.
+  await soon(() => expect(screen.getByText(/found$|km\/h/)).toBeInTheDocument());
+  if (screen.queryByRole("button", { name: "Stop" })) fireEvent.click(button("Stop"));
+  await soon(() => expect(button("Explore")).toBeEnabled());
+});
+
 test("the terminal answers, and refuses to write", async () => {
   open();
   await connect();
@@ -221,4 +297,129 @@ test("the terminal answers, and refuses to write", async () => {
   type("2E2A07FF");
   await soon(() => expect(screen.getByText(/^> 2E2A07FF/)).toBeInTheDocument());
   expect(screen.queryByText(/62 ?2A/)).toBeNull();
+});
+
+// --- Service ----------------------------------------------------------------------------------
+
+/** From the tab to one of its screens. */
+function service(name) {
+  tab("Service");
+  fireEvent.click(button(name));
+}
+const dialog = () => screen.getByRole("alertdialog");
+const inDialog = (name) => within(dialog()).getByRole("button", { name });
+
+test("every service function of both cars opens, and leads back", () => {
+  open("/car?tab=service");
+  const all = { golf: 9, cayenne: 3 };
+  for (const [id, n] of Object.entries(all)) {
+    if (id === "cayenne") {
+      tab("Car");
+      fireEvent.click(button(/Cayenne S/));
+      tab("Service");
+    }
+    const names = screen.getAllByRole("button").filter((b) => b.className.includes("tb-link")).map((b) => b.textContent);
+    expect(names).toHaveLength(n);
+    for (const name of names) {
+      fireEvent.click(screen.getAllByRole("button").find((b) => b.textContent === name));
+      expect(name.startsWith(title())).toBe(true);
+      expect(screen.getByText("Connect on the Car tab first.")).toBeInTheDocument();
+      fireEvent.click(within(screen.getByRole("main")).getByRole("button", { name: "Service" }));
+      expect(title()).toBe("Service");
+    }
+  }
+});
+
+test("Golf: a coding bit is changed after asking, and the backup brings it back", async () => {
+  open();
+  await connect();
+  service(/^Coding/);
+  fireEvent.change(screen.getByRole("combobox", { name: "Module" }), { target: { value: "17" } });
+  fireEvent.click(button("Read"));
+  await soon(() => expect(button("Byte 1: A6")).toBeInTheDocument());
+  expect(screen.queryByRole("button", { name: "Write" })).toBeNull();
+  fireEvent.click(screen.getByRole("checkbox", { name: /Needle sweep/ }));
+  fireEvent.click(button("Byte 1: A7"));
+  expect(button("Bit 0")).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByText("A6 → A7")).toBeInTheDocument();
+
+  fireEvent.click(button("Write"));
+  expect(within(dialog()).getByText("A6 → A7")).toBeInTheDocument();
+  fireEvent.click(inDialog("Cancel"));
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+  expect(screen.queryByText("Backups")).toBeNull();
+  fireEvent.click(button("Write"));
+  fireEvent.click(inDialog("Write"));
+  await soon(() => expect(screen.getByText(/Written and read back/)).toBeInTheDocument());
+
+  const backups = screen.getByRole("list", { name: "Backups" });
+  fireEvent.click(within(backups).getByRole("button", { name: "Load" }));
+  await soon(() => expect(screen.getByText("A7 → A6")).toBeInTheDocument());
+});
+
+test("Golf: a service interval can be typed as a number", async () => {
+  open();
+  await connect();
+  service(/^Adaptations/);
+  expect(screen.getByRole("combobox", { name: "Known numbers" })).toHaveDisplayValue(/^22A4/);
+  fireEvent.click(button("Read"));
+  const box = await screen.findByRole("spinbutton", { name: "As a number" }, { timeout: 15000 });
+  expect(box).toHaveValue(150);
+  fireEvent.change(box, { target: { value: "300" } });
+  expect(screen.getByText("96 → 2C")).toBeInTheDocument();
+  fireEvent.change(box, { target: { value: "99999" } });
+  expect(box).toHaveValue(300);
+  fireEvent.click(button("Undo"));
+  expect(box).toHaveValue(150);
+  fireEvent.change(screen.getByRole("textbox", { name: /Number, four digits/ }), { target: { value: "f190" } });
+  expect(button("Read")).toBeDisabled();
+});
+
+test("Golf: the service functions ask first, then say what happened", async () => {
+  open();
+  await connect();
+  service(/^Service reminder/);
+  fireEvent.click(button("Reset the inspection"));
+  fireEvent.click(inDialog("Reset"));
+  await soon(() => expect(screen.getByText(/starts again from zero/)).toBeInTheDocument());
+  expect(screen.getByText("0 km")).toBeInTheDocument();
+
+  service(/^New battery/);
+  fireEvent.click(button("Read the record"));
+  await soon(() => expect(screen.getByText("VA0 1234567890")).toBeInTheDocument());
+  fireEvent.click(button("Register a new battery"));
+  fireEvent.click(inDialog("Register"));
+  await soon(() => expect(screen.getByText(/new serial number, so/)).toBeInTheDocument());
+
+  service(/^Rear brake pads/);
+  fireEvent.click(button("Wind back"));
+  fireEvent.click(inDialog("Wind back"));
+  await soon(() => expect(screen.getByText(/says it has ended/)).toBeInTheDocument());
+  expect(screen.queryByText(/new serial number, so/)).toBeNull();
+});
+
+test("Cayenne: a module leads through its outputs, and the emission test is read", async () => {
+  open();
+  fireEvent.click(button(/Cayenne S/));
+  await connect();
+  service(/^Output tests/);
+  expect(screen.getByText(/Scan the car first/)).toBeInTheDocument();
+  tab("Car");
+  fireEvent.click(button(/Air suspension/));
+  await soon(() => expect(button("Share")).toBeInTheDocument());
+  service(/^Output tests/);
+  fireEvent.click(button("Start"));
+  expect(within(dialog()).getByText(/raise or lower the car/)).toBeInTheDocument();
+  fireEvent.click(inDialog("Start"));
+  fireEvent.click(await screen.findByRole("button", { name: "Switch it on" }, { timeout: 15000 }));
+  fireEvent.click(await screen.findByRole("button", { name: "Go to the next one" }, { timeout: 15000 }));
+  await screen.findByRole("button", { name: "Switch it on" }, { timeout: 15000 });
+  fireEvent.click(button("Stop"));
+  await soon(() => expect(button("Start")).toBeEnabled());
+
+  service(/^Emission test/);
+  fireEvent.click(button("Read"));
+  await soon(() => expect(screen.getByText("Would fail an emission test")).toBeInTheDocument());
+  expect(screen.getByRole("heading", { name: "When P1373 was stored" })).toBeInTheDocument();
+  expect(screen.getAllByRole("listitem").some((li) => li.textContent === "Fuel vapour (EVAP)Not done")).toBe(true);
 });

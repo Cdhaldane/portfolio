@@ -1,10 +1,12 @@
 import { bytesOf, concat, hex2, u16 } from "./bytes.mjs";
 import { NoAnswer, Refused, SpeaksKwp1281 } from "./errors.mjs";
+import { CLEAR, permitKwpBasic, permitKwpOutputs } from "./guard.mjs";
+import { checkCancelled } from "./time.mjs";
 
 /*
  * KWP2000, the diagnostic language of VW group units before UDS. A "link"
  * carries its messages to one unit: Tp20Channel, or one of the two below. Each
- * has `request(payload, clearAllowed)` and `close()`.
+ * has `request(payload, permit)` and `close()`.
  */
 
 /** Units that wake at one address but listen on another (seen on MK60 ABS and EDC16 engines). */
@@ -32,9 +34,11 @@ export class KlineLink {
     throw new NoAnswer(`Woke up on the K-line (key bytes ${key ? key.map(hex2).join(" ") : "unknown"}) but did not answer`);
   }
 
-  async request(payload, clearAllowed = false) {
-    for (let i = 0; i < 3; i++) {
-      const answers = (await this.elm.kline(payload, clearAllowed)).filter((m) => m[0] === payload[0] + 0x40 || m[0] === 0x7f);
+  async request(payload, permit = null) {
+    // What moves something is said once. Reading and clearing may be repeated.
+    const tries = permit && permit !== CLEAR ? 1 : 3;
+    for (let i = 0; i < tries; i++) {
+      const answers = (await this.elm.kline(payload, permit)).filter((m) => m[0] === payload[0] + 0x40 || m[0] === 0x7f);
       const final = answers.filter((m) => !(m.length >= 3 && m[0] === 0x7f && m[2] === 0x78));
       if (final.length) {
         // Long lists come as several messages with the same service byte.
@@ -59,8 +63,8 @@ export class IsoTpLink {
     this.rx = rx;
   }
 
-  request(payload, clearAllowed = false) {
-    return this.elm.isoTp(this.tx, this.rx, payload, 300, clearAllowed);
+  request(payload, permit = null) {
+    return this.elm.isoTp(this.tx, this.rx, payload, 300, permit);
   }
 
   async close() {}
@@ -101,9 +105,9 @@ const FORMULAS = {
 };
 
 /** 61, group, then three bytes per field: a formula number and its two operands. */
-export function parseBlock(reply) {
+export function parseBlock(reply, from = 2) {
   const out = [];
-  for (let at = 2; at + 2 < reply.length; at += 3) {
+  for (let at = from; at + 2 < reply.length; at += 3) {
     const [formula, a, b] = [reply[at], reply[at + 1], reply[at + 2]];
     const known = FORMULAS[formula];
     out.push({ formula, a, b, value: known ? known[0](a, b) : null, unit: known ? known[1] : "" });
@@ -118,8 +122,17 @@ export class KwpClient {
     this.link = link;
   }
 
-  async _ask(payload, clear = false) {
-    const reply = await this.link.request(bytesOf(...payload), clear);
+  async _ask(payload, permit = null) {
+    const ask = () => this.link.request(bytesOf(...payload), permit);
+    let reply;
+    if (permit && permit !== CLEAR) {
+      // Stop waits for the answer. Cut off half way, both sides would count frames differently, and the unit
+      // would take the request that ends its test for a repetition.
+      checkCancelled(this.link.elm.signal);
+      reply = await this.link.elm.shield(ask);
+    } else {
+      reply = await ask();
+    }
     if (reply[0] === 0x7f) throw new Refused(reply.length >= 3 ? reply[2] : 0x10);
     return reply;
   }
@@ -144,10 +157,51 @@ export class KwpClient {
   }
 
   async clear() {
-    await this._ask([0x14, 0xff, 0x00], true);
+    await this._ask([0x14, 0xff, 0x00], CLEAR);
   }
 
   async block(group) {
     return parseBlock(await this._ask([0x21, group]));
+  }
+
+  // Output tests and basic settings, as kw1281test speaks them to EDC16 engines: B8 begins, B9 goes on, BA
+  // asks, and 32 B8 ends. The two bytes after it say which of the two it is.
+
+  async beginOutputs() {
+    const permit = permitKwpOutputs();
+    try {
+      await this._ask([0x31, 0xb8, 0, 0], permit);
+    } catch (e) {
+      if (!(e instanceof Refused)) throw e; // a list of what the unit can do; not every one has it
+    }
+    await this._ask([0x31, 0xb8, 1, 2], permit);
+  }
+
+  /** The number of the output that is due, or null when the unit names none. */
+  async output() {
+    const r = await this._ask([0x31, 0xba, 1, 2], permitKwpOutputs());
+    return r.length >= 8 && r[4] === 3 && r[5] === 3 ? u16(r, 6) : null;
+  }
+
+  /** Switches the output that is due on, and the next time moves on to the one after it. */
+  stepOutputs() {
+    return this._ask([0x31, 0xb9, 1, 2], permitKwpOutputs());
+  }
+
+  endOutputs() {
+    return this._ask([0x32, 0xb8, 1, 2], permitKwpOutputs());
+  }
+
+  beginBasic(group) {
+    return this._ask([0x31, 0xb8, 0, group], permitKwpBasic(group));
+  }
+
+  /** The values of the group while it runs. */
+  async basic(group) {
+    return parseBlock(await this._ask([0x31, 0xba, 0, group], permitKwpBasic(group)), 5).filter((v) => v.formula !== 0x25);
+  }
+
+  endBasic(group) {
+    return this._ask([0x32, 0xb8, 0, group], permitKwpBasic(group));
   }
 }

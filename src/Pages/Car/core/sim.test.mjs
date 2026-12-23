@@ -19,6 +19,7 @@ import { Watcher, csvLine } from "./watch.mjs";
 
 const texts = new FaultText(readFileSync(new URL("../../../../public/assets/car/dtc.txt", import.meta.url), "utf8"));
 const brakes = CAYENNE.modules.find((m) => m.id === "03");
+const signalsOf = (...keys) => GOLF.signals.filter((s) => keys.includes(s.key));
 
 async function rig(car, options = {}) {
   const clock = virtualClock();
@@ -225,7 +226,7 @@ test("live values", async () => {
   assert.ok((await clock.run(link.supportedPids())).includes(0x0c));
   assert.ok(Math.abs((await clock.run(link.readPid(PID_BY_KEY.rpm))) - 700) < 40);
   assert.equal(await clock.run(link.readPid(PID_BY_KEY.oil)), null, "this car does not report it");
-  assert.ok(Math.abs((await clock.run(link.readSignal(GOLF.signals[0]))) - 14.1) < 0.2);
+  assert.ok(Math.abs((await clock.run(link.readSignal(signalsOf("batv")[0]))) - 14.1) < 0.2);
 });
 
 test("the watcher names the unit that went first", async () => {
@@ -252,4 +253,89 @@ test("a lost adapter ends the watch", async () => {
   const { clock, link, sim } = await rig("golf");
   sim.close();
   await assert.rejects(clock.run(new Watcher(link, GOLF).run()), LinkLost);
+});
+
+async function readAll(clock, link, signals) {
+  const values = {};
+  await clock.run(link.readSignals(GOLF, signals, (got) => Object.assign(values, got)));
+  return values;
+}
+
+test("many values share a request, once their length is known", async () => {
+  const { clock, link, sim } = await rig("golf", { fixedSpeed: 100 });
+  const signals = signalsOf("boost", "mapx", "mapt", "kn3", "railx", "tq", "hp", "dtemp", "bfl", "brr", "injp");
+  const first = await readAll(clock, link, signals);
+  assert.ok(Math.abs(first.boost - (212 - 99) * 0.145038) < 0.1);
+  assert.equal(first.kn3, -1.5);
+  assert.equal(first.dtemp, 78);
+  assert.deepEqual([first.bfl, first.brr], [80, 56], "two values out of one answer");
+  assert.equal(first.injp, null, "this engine has none");
+  assert.ok(Math.abs(first.hp - (360 * 4300) / 7127) < 1);
+
+  sim.busRequests.length = 0;
+  const second = await readAll(clock, link, signals);
+  assert.deepEqual(second, first);
+  // Seven of the engine in three requests, one of the gearbox, one of the brakes. The missing one is left alone.
+  assert.equal(sim.busRequests.length, 5);
+  assert.ok(sim.busRequests.every(([, d]) => d[0] === 0x22 && d.length <= 7));
+});
+
+test("a unit that takes one value per request is asked that way", async () => {
+  const { clock, link, sim } = await rig("golf", { fixedSpeed: 100, oneByOne: true });
+  const signals = signalsOf("mapx", "mapt", "kn3");
+  const first = await readAll(clock, link, signals);
+  for (let i = 0; i < 3; i++) await readAll(clock, link, signals); // learns it the hard way
+  sim.busRequests.length = 0;
+  assert.deepEqual(await readAll(clock, link, signals), first);
+  assert.equal(sim.busRequests.length, 3);
+});
+
+test("adapters without the finer commands read the same values", async () => {
+  const { clock, link } = await rig("golf", { fixedSpeed: 100, lacks: ["FC", "CRA"] });
+  const signals = signalsOf("mapx", "mapt", "kn3", "tq");
+  const first = await readAll(clock, link, signals);
+  assert.equal(first.mapx, 212);
+  assert.deepEqual(await readAll(clock, link, signals), first);
+});
+
+test("exploring finds what answers, only reads, and keeps the chassis number out", async () => {
+  const { clock, link, sim } = await rig("golf", { fixedSpeed: 0 });
+  const haldex = GOLF.modules.find((m) => m.id === "22").routes[0];
+  const found = [];
+  await clock.run(link.explore(haldex, 0x10f0, 0x110f, { onFound: (did, data) => found.push([did, hex(data)]) }));
+  assert.deepEqual(found.map(([did]) => did), [0x1100, 0x1101]);
+  assert.equal(found[1][1], "37");
+  assert.ok(sim.busRequests.every(([, d]) => d[0] === 0x22 || d[0] === 0x01));
+  assert.ok(!link.log.text().includes("SMULATEDCAR"));
+  const lines = await clock.run(link.details(haldex));
+  assert.ok(lines.includes("coding: 01250032"));
+});
+
+test("a silent unit does not hold up the others", async () => {
+  const { clock, link, sim } = await rig("golf", { fixedSpeed: 100 });
+  const signals = signalsOf("mapx", "mapt", "in1", "in2", "cp1", "cp2", "ct1", "ct2");
+  await readAll(clock, link, signals);
+  const golf = sim._golf.bind(sim);
+  sim._golf = (tx, ...rest) => (tx === 0x7e1 ? null : golf(tx, ...rest));
+  sim.busRequests.length = 0;
+  const values = await readAll(clock, link, signals);
+  assert.deepEqual([values.mapx, values.in1, values.ct2], [212, null, null]);
+  assert.ok(sim.busRequests.filter(([tx]) => tx === 0x7e1).length <= 6, "asked a few times, not for everything");
+  sim._golf = golf;
+  assert.ok((await readAll(clock, link, signals)).cp1 > 9, "and it is asked again the next round");
+});
+
+test("details of a module bring what it kept about its faults", async () => {
+  const { clock, link } = await rig("golf", { fixedSpeed: 0 });
+  const climate = GOLF.modules.find((m) => m.id === "08").routes[0];
+  const lines = await clock.run(link.details(climate));
+  assert.ok(lines.some((l) => /^fault B108D.*: [0-9A-F]+$/.test(l)), lines.join("; "));
+});
+
+test("exploring is refused while moving, and gives up on a silent module", async () => {
+  const moving = await rig("golf", { fixedSpeed: 30 });
+  const haldex = GOLF.modules.find((m) => m.id === "22").routes[0];
+  await assert.rejects(moving.clock.run(moving.link.explore(haldex, 0x1000, 0x10ff, { onFound() {} })), CarMoving);
+  const { clock, link } = await rig("golf", { fixedSpeed: 0 });
+  await assert.rejects(clock.run(link.explore({ kind: "uds", tx: 0x70b, rx: 0x775 }, 0x1000, 0x1fff, { onFound() {} })), /stopped answering/);
 });

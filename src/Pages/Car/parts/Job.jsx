@@ -4,17 +4,14 @@ import { blockText } from "../core/kwp.mjs";
 import { codes, watchText } from "../core/report.mjs";
 import { CORNERS, wheelVerdict } from "../core/verdicts.mjs";
 import { LOW_VOLTS, duration } from "../core/watch.mjs";
-import { Bus, Button, ConfirmClear, Fact, Facts, Notice, Panel, Progress, Row, Sparkline, Verdict, shareText, useGarage, useGarageState, useRunning } from "./bits";
+import Change from "./Change";
+import Emissions from "./Emissions";
+import { JobIcon } from "./cluster";
+import { Basic, Outputs } from "./Outputs";
+import { Battery, Pads, Reminder, Steering, Throttle } from "./Service";
+import { Bus, Button, ConfirmClear, Fact, Facts, Notice, Panel, Progress, Row, Sparkline, Steps, Verdict, shareText, useGarage, useGarageState, useRunning } from "./bits";
 
 /* The guided tests: one screen each, with what to do beside what the car says. */
-
-const Steps = ({ children }) => (
-  <ol className="tb-steps">
-    {children.map((s) => (
-      <li key={s}>{s}</li>
-    ))}
-  </ol>
-);
 
 const Step = ({ n, children }) => (
   <p className="tb-step">
@@ -248,6 +245,33 @@ const Thermostat = ({ ready }) => {
   );
 };
 
+const Engine = ({ ready }) => {
+  const garage = useGarage();
+  const running = useRunning() === "engine";
+  return (
+    <>
+      <Steps>
+        {[
+          "Engine warm, phone mounted and plugged into power. Start the log before you drive off.",
+          "Drive as usual. Where it is safe and legal, one full-throttle pull in third gear from 2500 rpm is enough to judge the boost.",
+          "Park, then stop the log and read the result.",
+        ]}
+      </Steps>
+      <p className="tb-muted">Don't look at the phone while you drive: everything is recorded, and the whole log is in Tools afterwards. A knock correction of 0 to −3° now and then is normal. The limits used here are rules of thumb, not VW&apos;s own.</p>
+      {running ? (
+        <Button kind="danger" onClick={() => garage.stop()}>
+          Stop
+        </Button>
+      ) : (
+        <Button kind="main" disabled={!ready} onClick={() => garage.testEngine()}>
+          Start logging
+        </Button>
+      )}
+      <Outcome job="engine" />
+    </>
+  );
+};
+
 const Handle = ({ ready }) => {
   const garage = useGarage();
   const found = useGarageState("handleModules");
@@ -371,13 +395,38 @@ const Brakes = ({ ready }) => {
   );
 };
 
-const JOBS = { watch: Watch, charge: Charge, trims: Trims, thermostat: Thermostat, handle: Handle, brakes: Brakes };
+const Coding = ({ ready }) => <Change kind="coding" ready={ready} />;
+const Adapt = ({ ready }) => <Change kind="adapt" ready={ready} />;
+
+const JOBS = {
+  watch: Watch,
+  engine: Engine,
+  charge: Charge,
+  trims: Trims,
+  thermostat: Thermostat,
+  handle: Handle,
+  brakes: Brakes,
+  reminder: Reminder,
+  battery: Battery,
+  pads: Pads,
+  steering: Steering,
+  throttle: Throttle,
+  emissions: Emissions,
+  outputs: Outputs,
+  basic: Basic,
+  coding: Coding,
+  adapt: Adapt,
+};
+
+const servicesOf = (car) => Object.values(car.services).flat();
+/** Whether a job belongs to the Service tab. */
+export const isService = (car, job) => servicesOf(car).some((s) => s.job === job);
 
 const Job = ({ job, onBack }) => {
   const car = useGarageState("car");
   const conn = useGarageState("conn");
   const running = useRunning();
-  const task = car.tasks.find((t) => t.job === job);
+  const task = [...car.tasks, ...servicesOf(car)].find((t) => t.job === job);
   const Body = JOBS[job];
   const connected = conn.state === "on";
   return (
@@ -386,9 +435,10 @@ const Job = ({ job, onBack }) => {
         <svg viewBox="0 0 24 24" aria-hidden="true">
           <path d="M15 5l-7 7 7 7" />
         </svg>
-        {car.name}
+        {isService(car, job) ? "Service" : car.name}
       </Button>
-      <header className="tb-title">
+      <header className="tb-title is-job">
+        <JobIcon job={job} />
         <h1>{task.title}</h1>
       </header>
       {!connected && conn.state !== "connecting" && <Notice>Connect on the Car tab first.</Notice>}
@@ -398,6 +448,6 @@ const Job = ({ job, onBack }) => {
 };
 
 /** Whether this car has a screen of its own for that job. */
-export const isJob = (car, job) => Boolean(JOBS[job]) && car.tasks.some((t) => t.job === job);
+export const isJob = (car, job) => Boolean(JOBS[job]) && (car.tasks.some((t) => t.job === job) || isService(car, job));
 
 export default Job;

@@ -1,6 +1,8 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { hex, hex3 } from "../core/bytes.mjs";
 import { broadcastSpeeds } from "../core/verdicts.mjs";
+import Explore from "./Explore";
+import Lookup from "./Lookup";
 import { Button, Panel, Progress, Row, shareText, useGarage, useGarageState, useRunning } from "./bits";
 
 /* For when something doesn't answer: searching, listening, typing requests, and the log of it all. */
@@ -112,6 +114,8 @@ const ToolsTab = () => {
       )}
       {result && <pre className="tb-panel tb-result">{result}</pre>}
 
+      <Lookup />
+
       <Panel>
         <h2>Find more modules</h2>
         <p className="tb-muted">
@@ -125,6 +129,8 @@ const ToolsTab = () => {
         </Button>
       </Panel>
 
+      <Explore free={free} />
+
       <Panel>
         <h2>Listen to the car</h2>
         <p className="tb-muted">Shows what the car sends to the OBD plug by itself. Nothing is sent. Most cars with a gateway send nothing here.</p>
@@ -136,7 +142,7 @@ const ToolsTab = () => {
       <Panel>
         <h2>Terminal</h2>
         <p className="tb-muted">
-          Read requests in hex, such as 0105 or 22F187. They go to the engine until you name another module: ATSH713 is the Golf's brake unit. Anything that writes to the car is blocked.
+          Read requests in hex, such as 0105 or 22F187. They go to the engine until you name another module: ATSH713 is the Golf's brake unit. Anything that writes to the car is blocked here.
         </p>
         <form className="tb-row" onSubmit={send}>
           <input
@@ -163,11 +169,13 @@ const ToolsTab = () => {
 
       <h2 className="tb-heading">About</h2>
       <p className="tb-muted">
-        TwoBay reads fault codes and live values, and clears codes when you confirm it. It cannot code, adapt or operate anything. Scans and recordings stay in this browser; nothing is uploaded.
+        By itself TwoBay only reads. Clearing codes, coding, resets and tests start when you confirm them, one at a time. Scans, backups and recordings stay in this browser; nothing is uploaded.
       </p>
       <p className="tb-muted">
         Fault texts and module addresses: <a href="https://github.com/SenseiIssei/Caruspex">Caruspex</a> (MIT). Golf identifiers: <a href="https://github.com/OBDb">OBDb</a> (
-        <a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a>), rewritten and shortened. It is a hobby tool, not a replacement for checking brakes and steering on the car itself.
+        <a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a>), rewritten and shortened. Engine and gearbox values: worked out by <a href="https://github.com/Switchleg1/SimosTools">SimosTools</a> and{" "}
+        <a href="https://github.com/bri3d/MQBSimosLogVariables">MQBSimosLogVariables</a>. Service numbers: the documentation of <a href="https://carport-obd.com/en/wiki">CarPort</a>. Output tests of older modules:{" "}
+        <a href="https://github.com/gmenounos/kw1281test">kw1281test</a> (MIT). It is a hobby tool, not a replacement for checking brakes and steering on the car itself.
       </p>
     </>
   );

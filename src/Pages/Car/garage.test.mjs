@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { hexToBytes } from "./core/bytes.mjs";
 import { virtualClock } from "./core/clock.test-util.mjs";
 import { FAULTS } from "./core/carLink.mjs";
 import { CAYENNE, GOLF } from "./core/cars.mjs";
@@ -305,4 +306,252 @@ test("full storage makes room by dropping the oldest scans", () => {
   assert.equal(kept[0].at, 30);
   assert.ok(kept.length < 10);
   assert.ok(!new Store({ storage: null, files: memoryFiles() }).saveScan(report(1)));
+});
+
+test("live values come back when the screen is left and opened again at once", async () => {
+  const { garage, until, clock } = rig();
+  garage.connectSimulator();
+  await until(connected);
+  garage.startLive();
+  await clock.advance(2000);
+  garage.leaveLive();
+  garage.startLive();
+  await clock.advance(2000);
+  const { length } = garage.state.live.history.rpm;
+  await clock.advance(2000);
+  assert.ok(garage.state.live.running);
+  assert.ok(garage.state.live.history.rpm.length > length);
+});
+
+test("a drive check judges the pull and keeps the whole log", async () => {
+  const { garage, until, store } = rig({ sim: { fixedSpeed: 100 } });
+  garage.connectSimulator();
+  await until(connected);
+  garage.testEngine();
+  await until((s) => s.test.verdict?.good === true);
+  assert.equal(garage.running, "engine");
+  assert.ok(garage.busyRecording);
+  garage.stop();
+  await until((s) => !s.test.running && s.files > 0);
+  const [file] = await store.recordings();
+  assert.match(file.name, /^SIMULATED-golf-engine-/);
+  assert.ok(file.text.split("\n")[1].split(",").every((v) => v !== ""));
+});
+
+test("exploring a module, then watching what changes", async () => {
+  const { garage, until, store, clock } = rig({ sim: { fixedSpeed: 0 } });
+  garage.connectSimulator();
+  await until(connected);
+  assert.ok(!garage.explorable().some((m) => m.id === "15"), "the airbag unit is left alone");
+  const haldex = garage.state.car.modules.find((m) => m.id === "22");
+  garage.explore(haldex, 0x1000);
+  await until((s) => s.explore.found.length === 2);
+  await until((s) => !s.explore.running);
+  assert.equal(garage.state.explore.message, null);
+  garage.watchFound();
+  await until((s) => s.explore.rounds > 5);
+  garage.stop();
+  await clock.advance(500);
+  const [moving, still] = garage.state.explore.found;
+  assert.ok(moving.changes > 2);
+  assert.equal(still.changes, 0);
+  const names = (await store.recordings()).map((f) => f.name).join();
+  assert.match(names, /golf-70F-1000-/);
+  assert.match(names, /golf-70F-changes-/);
+});
+
+// --- Changing the car -------------------------------------------------------------------------
+
+const module = (garage, id) => garage.allModules().find((m) => m.id === id);
+
+/** From here on the garage takes the simulator for a real car, with the engine off, and keeps everything. */
+const asReal = (garage) => Object.assign(garage.link.transport, { simulated: false, engine: "off" });
+
+const flipped = (data, byte, bit) => data.map((b, i) => (i === byte ? b ^ (1 << bit) : b));
+
+test("coding: read, write, and write the backup back", async () => {
+  const { garage, until, clock, storage } = rig({ sim: { fixedSpeed: 0 } });
+  garage.connectSimulator();
+  await until(connected);
+  asReal(garage);
+  const cluster = module(garage, "17");
+  await clock.run(garage.readChange("coding", cluster, 0x0600));
+  const { data, info } = garage.state.change;
+  assert.equal(info.name, "KOMBI");
+  assert.deepEqual(garage.backups(), [], "reading alone keeps nothing");
+
+  const next = flipped(data, 1, 0);
+  const work = garage.writeChange(next);
+  assert.equal(garage.running, "coding");
+  assert.equal(garage.busyRecording, true, "the page may not be closed now");
+  await clock.run(work);
+  assert.match(garage.state.change.done, /read back/);
+  assert.deepEqual(garage.state.change.data, next);
+  const [backup] = garage.backups();
+  assert.deepEqual([backup.unit, backup.did, hexToBytes(backup.data)], ["17", 0x0600, data]);
+  assert.ok(storage.map.get("twobay.backups.golf").includes(backup.data));
+
+  await clock.run(garage.readChange("coding", cluster, 0x0600, backup.data));
+  assert.deepEqual(garage.state.change.next, data);
+  await clock.run(garage.writeChange(garage.state.change.next));
+  assert.deepEqual(garage.state.change.data, data);
+  assert.equal(garage.backups().length, 2);
+
+  await clock.run(garage.readChange("coding", cluster, 0x0600, "0102"));
+  assert.match(garage.state.change.message, /another length/);
+});
+
+test("nothing is written when the backup can't be kept", async () => {
+  const { garage, until, clock, storage } = rig({ sim: { fixedSpeed: 0 } });
+  garage.connectSimulator();
+  await until(connected);
+  asReal(garage);
+  await clock.run(garage.readChange("coding", module(garage, "17"), 0x0600));
+  const { data } = garage.state.change;
+  storage.setItem = () => {
+    throw new Error("full");
+  };
+  await clock.run(garage.writeChange(flipped(data, 1, 0)));
+  assert.match(garage.state.change.message, /could not be saved/);
+  await clock.run(garage.readChange("coding", module(garage, "17"), 0x0600));
+  assert.deepEqual(garage.state.change.data, data);
+});
+
+test("a login that was refused is not sent again", async () => {
+  const { garage, until, clock, sims } = rig({ sim: { fixedSpeed: 0 } });
+  garage.connectSimulator();
+  await until(connected);
+  await clock.run(garage.readChange("coding", module(garage, "44"), 0x0600));
+  const next = flipped(garage.state.change.data, 0, 4);
+  const logins = () => sims[0].busRequests.filter(([, d]) => d[0] === 0x27 && d[1] === 0x04).length;
+  await clock.run(garage.writeChange(next, 12345));
+  assert.match(garage.state.change.message, /Wrong login/);
+  await clock.run(garage.writeChange(next, 12345));
+  assert.match(garage.state.change.message, /refused this login before/);
+  assert.equal(logins(), 1);
+  await clock.run(garage.writeChange(next, 28183));
+  assert.deepEqual(garage.state.change.data, next);
+  assert.equal(logins(), 2);
+});
+
+test("what the simulator is told stays out of the browser", async () => {
+  const { garage, until, clock, storage } = rig({ sim: { fixedSpeed: 0 } });
+  garage.connectSimulator();
+  await until(connected);
+  await clock.run(garage.resetInspection());
+  assert.match(garage.state.service.done, /from zero/);
+  const zero = garage.state.service.counters.filter((c) => /Since the inspection/.test(c.label)).map((c) => c.value);
+  assert.deepEqual(zero, ["0 km", "0 days"]);
+  assert.deepEqual(garage.backups().map((b) => [b.did, b.data]), [[0x22a7, "0092"], [0x22a6, "0048"]]);
+  await clock.run(garage.findOutputs(module(garage, "09"), 0));
+  assert.equal(garage.outputs(module(garage, "09")).length, 3);
+  for (const key of storage.map.keys()) assert.ok(!/backups|outputs/.test(key), key);
+});
+
+test("a battery is registered only when the record is the documented one", async () => {
+  const { garage, until, clock, sims } = rig({ sim: { fixedSpeed: 0 } });
+  garage.connectSimulator();
+  await until(connected);
+  await clock.run(garage.registerBattery());
+  assert.match(garage.state.service.message, /nothing was written/);
+  await clock.run(garage.readBattery());
+  await clock.run(garage.registerBattery());
+  assert.match(garage.state.service.done, /new serial number/);
+  assert.equal(String.fromCharCode(...garage.state.service.battery.slice(-10)), "1234567891");
+  assert.equal(sims[0].busRequests.filter(([, d]) => d[0] === 0x2e && d[1] === 0x2a).length, 1);
+});
+
+test("a gateway that wants a login for its battery record gets the documented one, once", async () => {
+  for (const [accepted, ok] of [[20103, true], [11111, false]]) {
+    const { garage, until, clock, sims } = rig({ sim: { fixedSpeed: 0, logins: { 0x710: [accepted] } } });
+    garage.connectSimulator();
+    await until(connected);
+    await clock.run(garage.readBattery());
+    await clock.run(garage.registerBattery());
+    await clock.run(garage.registerBattery());
+    const { done, message } = garage.state.service;
+    if (ok) assert.match(done, /new serial number/);
+    else assert.match(message, /refused this login before/);
+    assert.equal(sims[0].busRequests.filter(([, d]) => d[0] === 0x27 && d[1] === 0x04).length, ok ? 2 : 1);
+  }
+});
+
+test("the guided functions say how they ended", async () => {
+  const { garage, until, clock } = rig({ sim: { fixedSpeed: 0 } });
+  garage.connectSimulator();
+  await until(connected);
+  for (const key of ["steering", "throttle", "padsOpen", "padsClose"]) {
+    const work = garage.runRoutine(key);
+    assert.equal(garage.running, key);
+    await clock.run(work);
+    assert.equal(garage.state.service.message, null, key);
+    assert.match(garage.state.service.done, /says it has ended/, key);
+  }
+});
+
+test("saving every coding keeps one of each, also as a file", async () => {
+  const { garage, until, clock } = rig({ sim: { fixedSpeed: 0 } });
+  garage.connectSimulator();
+  await until(connected);
+  asReal(garage);
+  await clock.run(garage.saveCodings());
+  assert.match(garage.state.change.done, /\d+ codings saved/);
+  const first = garage.backups().length;
+  assert.ok(first >= 10, String(first));
+  await clock.run(garage.saveCodings());
+  assert.equal(garage.backups().length, first, "the same data is kept once");
+  const files = await clock.run(garage.store.recordings());
+  const file = files.find((f) => /codings/.test(f.name));
+  assert.match(file.text, /^17 .*: 03A602/m);
+  assert.ok(!/SMULATEDCAR/.test(file.text));
+});
+
+test("outputs can be tried and named", async () => {
+  const { garage, until, clock, sims } = rig({ sim: { fixedSpeed: 0 } });
+  garage.connectSimulator();
+  await until(connected);
+  const body = module(garage, "09");
+  await clock.run(garage.findOutputs(body, 0));
+  assert.match(garage.state.outputs.done, /3 outputs/);
+  await clock.run(garage.tryOutput(body, 0x0a10, Uint8Array.of(1)));
+  assert.equal(garage.state.outputs.message, null);
+  assert.ok(sims[0].busRequests.some(([, d]) => d[0] === 0x2f && d[3] === 3));
+  garage.nameOutput(body, 0x0a10, "Left indicator");
+  await clock.run(garage.findOutputs(body, 0));
+  assert.deepEqual(garage.outputs(body)[0], [0x0a10, "Left indicator"], "names survive the next search");
+  assert.ok(garage.outputModules().found.every((m) => !["01", "02", "03", "15", "44"].includes(m.id)));
+});
+
+test("a module leads through its outputs, one tap at a time", async () => {
+  const { garage, until, clock } = rig({ carId: "cayenne" });
+  garage.connectSimulator();
+  await until(connected);
+  assert.deepEqual(garage.outputModules().guided, []);
+  garage.startScan();
+  await until((s) => !s.scan.running);
+  const { guided } = garage.outputModules();
+  assert.ok(guided.some((m) => m.id === "34") && guided.every((m) => m.id !== "15"));
+
+  garage.guideOutputs(module(garage, "34"));
+  assert.equal(garage.running, "outputs");
+  await until((s) => s.outputs.current);
+  const first = garage.state.outputs.current.code;
+  await clock.advance(20_000);
+  assert.equal(garage.state.outputs.on, false, "it waits for as long as it takes");
+  garage.goOn();
+  await until((s) => s.outputs.on);
+  garage.goOn();
+  await until((s) => s.outputs.current?.code !== first);
+  garage.goOn();
+  await until((s) => s.outputs.on);
+  garage.goOn();
+  await until((s) => !s.outputs.running);
+  assert.match(garage.state.outputs.done, /all 2 outputs/);
+
+  garage.basicSetting(module(garage, "34"), 60);
+  await until((s) => s.outputs.values);
+  assert.equal(garage.running, "basic");
+  garage.stop();
+  await until((s) => !s.outputs.running);
+  assert.equal(garage.state.outputs.message, null);
 });

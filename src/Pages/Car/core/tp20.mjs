@@ -86,8 +86,8 @@ export class Tp20Channel {
     return frames.filter((f) => f.id === this.rx).map((f) => f.data);
   }
 
-  async request(payload, clearAllowed = false) {
-    check(payload, clearAllowed);
+  async request(payload, permit = null) {
+    check(payload, permit);
     if (!this.open) throw new IoError("TP 2.0 channel is closed");
     // Everything this page sends fits into one frame: two bytes of length and up to five of message.
     if (payload.length > 5) throw new Error("Request too long for a single TP 2.0 frame");

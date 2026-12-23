@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { bytesOf } from "./bytes.mjs";
+import { CAYENNE, GOLF } from "./cars.mjs";
 import { FAULTS, OK, SILENT } from "./carLink.mjs";
-import { numberToPCode } from "./faultText.mjs";
+import { FaultText, numberToPCode } from "./faultText.mjs";
+import { SIMOS_CODES } from "./golfCodes.mjs";
 import { diffScans, reportText } from "./report.mjs";
-import { broadcastSpeeds, chargeVerdict, handleVerdict, thermostatVerdict, trimPhase, trimVerdict, wheelVerdict } from "./verdicts.mjs";
+import { broadcastSpeeds, chargeVerdict, engineVerdict, handleVerdict, thermostatVerdict, trimPhase, trimVerdict, wheelVerdict } from "./verdicts.mjs";
 import { DropoutTracker, duration } from "./watch.mjs";
 
 const names = { 16: "Column", 19: "Gateway", "03": "Brakes", 17: "Cluster", A5: "Camera" };
@@ -132,4 +135,62 @@ test("old VW numbers", () => {
   assert.equal(numberToPCode(16486), "P0102");
   assert.equal(numberToPCode(18010), "P1602");
   assert.equal(numberToPCode(283), null);
+});
+
+/** Seconds of one kind of driving, three samples a second. */
+const driving = (from, seconds, fields) =>
+  Array.from({ length: seconds * 3 }, (_, i) => ({
+    ...{ elapsedMs: from * 1000 + i * 333, rpmx: 3500, mapx: 210, mapt: 214, boost: 16.1, kn1: 0, kn2: -1, kn3: 0, kn4: 0 },
+    ...{ misf: 0, railx: 198, railt: 200, oilt: 95 },
+    ...fields,
+  }));
+const cruise = driving(0, 20, { rpmx: 1900, mapx: 70, mapt: 70, boost: -4.5 });
+
+test("a drive with one good pull", () => {
+  assert.equal(engineVerdict([]).good, null);
+  assert.match(engineVerdict(cruise).title, /No full pull/);
+  const good = engineVerdict([...cruise, ...driving(20, 4, {})]);
+  assert.equal(good.good, true);
+  assert.match(good.text, /16\.1 psi/);
+});
+
+test("what a drive can show", () => {
+  const after = (fields, seconds = 4) => engineVerdict([...cruise, ...driving(20, seconds, fields)]);
+  assert.equal(after({ mapx: 170 }).title, "Boost too low");
+  assert.match(after({ mapx: 170 }, 2).title, /No full pull/, "a turbo that spools up is not a fault");
+  assert.equal(after({ mapx: 245 }).title, "Boost too high");
+  assert.equal(after({ railx: 150 }).title, "Fuel pressure too low");
+  assert.equal(after({ kn3: -6 }).title, "Knock on cylinder 3");
+  assert.equal(after({ kn1: -6, kn2: -5, kn3: -6, kn4: -4 }).title, "Knock on most cylinders");
+  assert.equal(after({ misf: 5 }).title, "Misfires");
+  assert.equal(after({ misf: 5, kn2: -7 }).title, "Misfires, Knock on cylinder 2");
+  // Lifting off: the target falls at once, the pressure a moment later.
+  assert.equal(after({ mapt: 90 }).good, null);
+  // What the car does not report is not praised.
+  assert.match(after({ kn1: null, kn2: null, kn3: null, kn4: null }).title, /Boost follows/);
+});
+
+test("every engine code is explained, and can be looked up", () => {
+  const texts = new FaultText(readFileSync(new URL("../../../../public/assets/car/dtc.txt", import.meta.url), "utf8"));
+  assert.equal(Object.keys(SIMOS_CODES).length, 111);
+  for (const [code, text] of Object.entries(SIMOS_CODES)) {
+    assert.match(code, /^[PCBU][0-3][0-9A-F]{3}$/);
+    assert.ok(text && !text.includes("#"), code);
+    assert.equal(texts.describe(code, GOLF), text, `${code} is in the table already`);
+  }
+  assert.equal(texts.describe("P33B200", GOLF), "Misfire on cylinder 4 while injecting into the port");
+  assert.equal(texts.describe("P150D", CAYENNE), "No description on file", "these belong to the Golf");
+
+  const codes = (q, car = GOLF) => texts.search(q, car).found.map((f) => f.code);
+  assert.deepEqual(codes("p0299"), ["P0299"]);
+  assert.match(texts.search("P0299", GOLF).found[0].note, /Boost hoses/);
+  for (const code of ["P33B0", "P33B7", "P33BA"]) assert.ok(codes("P33B").includes(code), code);
+  assert.ok(codes("P33B").every((code) => code.startsWith("P33B")));
+  assert.ok(codes("timing chain stretched").includes("P150D"));
+  assert.match(texts.search("B117013", GOLF).found[0].text, /passenger side: circuit open/);
+  assert.deepEqual(texts.search("x", GOLF), { found: [], total: 0 });
+  assert.equal(texts.search("sensor", GOLF).found.length, 25);
+  assert.ok(texts.search("sensor", GOLF).total > 25);
+  // Only the code itself, not its relatives: P164 is oil pressure, but P1640 is the memory.
+  assert.equal(texts.search("P1640", GOLF).found[0].note, null);
 });

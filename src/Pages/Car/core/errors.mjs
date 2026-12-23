@@ -52,7 +52,13 @@ const REASONS = {
   0x13: "Wrong message length",
   0x21: "Busy, try again",
   0x22: "Conditions not met (engine running or car moving?)",
-  0x33: "Needs security access",
+  0x24: "Refused: a step before this one is missing",
+  0x33: "Needs a login",
+  0x35: "Wrong login",
+  0x36: "Too many wrong logins. Leave the ignition on for ten minutes before the next try",
+  0x37: "Still locked after a wrong login. Leave the ignition on for ten minutes",
+  0x72: "The unit could not store it",
+  0x7e: "Not possible in this session",
 };
 
 /** The unit refused a request. */

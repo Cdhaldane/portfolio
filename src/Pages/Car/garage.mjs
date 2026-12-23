@@ -1,14 +1,17 @@
 import { Bench } from "./core/bench.mjs";
+import { ascii, hex, hex3, hexToBytes, u16 } from "./core/bytes.mjs";
 import { CarLink, FAULTS, routeMemory } from "./core/carLink.mjs";
 import { carById, carOfVin } from "./core/cars.mjs";
-import { AdapterTimeout, BusError, Cancelled, CarMoving, IoError, LinkLost } from "./core/errors.mjs";
+import { AdapterTimeout, BusError, Cancelled, CarMoving, IoError, LinkLost, Refused } from "./core/errors.mjs";
 import { FaultText } from "./core/faultText.mjs";
+import { mayChange, mayWrite } from "./core/guard.mjs";
 import { SessionLog } from "./core/log.mjs";
 import { PID_BY_KEY } from "./core/obd.mjs";
 import { watchText } from "./core/report.mjs";
+import { BATTERY, CODING, INSPECTION, LOGINS, OUTPUT_UNITS, ROUTINES, SERVICE_COUNTERS, nextBattery } from "./core/services.mjs";
 import { Store } from "./core/store.mjs";
 import { checkCancelled, sleep, time } from "./core/time.mjs";
-import { HANDLE_CODE, hasHandleCode, handleVerdict, trimVerdict } from "./core/verdicts.mjs";
+import { ENGINE_KEYS, HANDLE_CODE, hasHandleCode, handleVerdict, trimVerdict } from "./core/verdicts.mjs";
 import { Watcher, csvHeader, csvLine } from "./core/watch.mjs";
 import { keepAwake } from "./link/awake.mjs";
 import { BleTransport } from "./link/ble.mjs";
@@ -53,6 +56,26 @@ const IDLE_WATCH = {
 const IDLE_TEST = { job: null, running: false, logging: false, step: "", progress: null, readings: [], verdict: null, message: null };
 const IDLE_WHEELS = { running: false, searching: null, group: null, speeds: [], peaks: [0, 0, 0, 0], spun: [], blocks: [], message: null };
 const IDLE_TOOL = { working: null, result: null };
+/** `found` is every identifier that answered: { did, hex, changes }. */
+const IDLE_EXPLORE = { running: false, unit: null, step: "", progress: null, found: [], rounds: 0, message: null };
+/** The parts an exploration is cut into, by first identifier. */
+export const EXPLORE_PART = 0x1000;
+
+/** Reading and writing one identifier of one module. `kind` is the screen it belongs to: coding or adapt. */
+const IDLE_CHANGE = { running: false, kind: null, unit: null, did: null, data: null, info: null, next: null, step: "", message: null, done: null };
+const IDLE_SERVICE = { running: false, job: null, step: "", message: null, done: null, counters: null, battery: null };
+const IDLE_OUTPUTS = { running: false, unit: null, step: "", progress: null, message: null, current: null, on: false, trying: null, group: null, values: null, done: null };
+const IDLE_EMISSIONS = { running: false, step: "", message: null, result: null };
+
+/** Part number, software, name and family of a module. */
+const ABOUT = { part: 0xf187, software: 0xf189, name: 0xf197, odx: 0xf19e };
+const aboutText = (data) => Object.fromEntries(Object.entries(ABOUT).map(([key, did]) => [key, data[did] ? ascii(data[did]) : ""]));
+/** The refusal of a module that wants a login first. */
+const NEEDS_LOGIN = 0x33;
+/** How long an output found by asking is switched on. */
+const TRY_SECONDS = 3;
+/** The number some units give when their list of output tests is over. */
+const NO_MORE_OUTPUTS = 0x04ab;
 
 const adapterTransport = (device, log) => new BleTransport(device, log);
 const simulatorTransport = (carId) => new SimTransport(carId);
@@ -80,6 +103,10 @@ export class Garage {
     this._simScans = [];
     this._trims = { idle: null, raised: null };
     this._wantRecording = false;
+    /** Logins a module has refused. Trying one again could lock it. */
+    this._refusedLogins = new Set();
+    /** Lets the running output test go on. */
+    this._goOn = null;
 
     this.listeners = new Set();
     this.subscribe = (fn) => {
@@ -111,19 +138,24 @@ export class Garage {
 
   /** What is running that starting something else would end, or null. */
   get running() {
-    const { watch, test, scan, wheels, live, tool } = this.state;
+    const { watch, test, scan, wheels, live, tool, explore, change, service, outputs, emissions } = this.state;
     if (watch.running) return "watch";
     if (test.running) return test.job;
     if (scan.running) return "scan";
     if (wheels.running) return "brakes";
     if (live.recording !== null) return "live";
+    if (explore.running) return "explore";
+    if (change.running) return change.kind;
+    if (service.running) return service.job;
+    if (outputs.running) return outputs.group === null ? "outputs" : "basic";
+    if (emissions.running) return "emissions";
     return tool.working ? "tools" : null;
   }
 
-  /** Closing the page now would cut a recording short. */
+  /** Closing the page now would cut a recording short, or a change to the car. */
   get busyRecording() {
-    const { watch, live, test } = this.state;
-    return watch.running || live.recording !== null || (test.running && test.logging);
+    const { watch, live, test, explore, change, service, outputs } = this.state;
+    return change.running || service.running || outputs.running || watch.running || explore.running || live.recording !== null || (test.running && test.logging);
   }
 
   say(toast) {
@@ -142,6 +174,15 @@ export class Garage {
     return this._textsLoading;
   }
 
+  textsReady() {
+    return this._getTexts();
+  }
+
+  /** Every code the page can explain for this car, by code or by words. */
+  lookUp(query) {
+    return this.texts.search(query, this.state.car);
+  }
+
   // --- Cars ---------------------------------------------------------------------------------
 
   choose(car) {
@@ -154,6 +195,9 @@ export class Garage {
 
   _loadCar(car) {
     this._trims = { idle: null, raised: null };
+    /** What was saved and found on a simulated car. It goes away with it. */
+    this._simBackups = [];
+    this._simOutputs = {};
     this._set({
       car,
       gauges: this.store.gauges(car.id) || car.defaultGauges,
@@ -163,6 +207,11 @@ export class Garage {
       watch: IDLE_WATCH,
       wheels: IDLE_WHEELS,
       test: IDLE_TEST,
+      explore: IDLE_EXPLORE,
+      change: IDLE_CHANGE,
+      service: IDLE_SERVICE,
+      outputs: IDLE_OUTPUTS,
+      emissions: IDLE_EMISSIONS,
       handleModules: [],
       history: this._scansOf(car),
     });
@@ -468,15 +517,10 @@ export class Garage {
     this._set({ gauges: keys, live: { ...this.state.live, values: only(this.state.live.values), history: only(this.state.live.history) } });
   }
 
-  _readValue(link, key) {
-    const pid = PID_BY_KEY[key];
-    if (pid) return link.readPid(pid);
-    const signal = this.state.car.signals.find((s) => s.key === key);
-    return signal ? link.readSignal(signal) : null;
-  }
-
   startLive() {
-    if (this.state.live.running || !this.connected) return;
+    // One that is still coming to a stop does not count: `_run` waits for it.
+    const running = this.state.live.running && !this._op?.ctl.signal.aborted;
+    if (running || !this.connected) return;
     let file = null;
     let columns = [];
     const endRecording = () => {
@@ -506,15 +550,16 @@ export class Garage {
           }
           const began = time.now();
           const row = {};
-          for (const key of keys) {
-            const v = await this._readValue(link, key);
-            row[key] = v;
-            const { values, history } = this.state.live;
-            this._patch("live", {
-              values: { ...values, [key]: v },
-              history: v == null ? history : { ...history, [key]: [...(history[key] || []), v].slice(-HISTORY) },
-            });
-          }
+          const show = (got) => {
+            Object.assign(row, got);
+            const { values } = this.state.live;
+            const history = { ...this.state.live.history };
+            for (const [key, v] of Object.entries(got)) if (v != null) history[key] = [...(history[key] || []), v].slice(-HISTORY);
+            this._patch("live", { values: { ...values, ...got }, history });
+          };
+          for (const key of keys) if (PID_BY_KEY[key]) show({ [key]: await link.readPid(PID_BY_KEY[key]) });
+          const { car } = this.state;
+          await link.readSignals(car, car.signals.filter((s) => keys.includes(s.key)), show);
           this._patch("live", { rounds: 1000 / Math.max(1, time.now() - began) });
           if (this._wantRecording && !file) {
             file = this.store.record(`${this.state.car.id}-live`, link.simulated);
@@ -697,6 +742,27 @@ export class Garage {
     );
   }
 
+  testEngine() {
+    return this._test(
+      "engine",
+      "Logging",
+      { verdict: null, readings: [] },
+      async (bench, link) => {
+        const file = this.store.record(`${this.state.car.id}-engine`, link.simulated);
+        file.line(["elapsed_s", ...ENGINE_KEYS].join(","));
+        try {
+          await bench.engine({
+            onReadings: (readings, verdict) => this._patch("test", { readings, verdict }),
+            onSample: (s) => file.line([(s.elapsedMs / 1000).toFixed(2), ...ENGINE_KEYS.map((k) => s[k]?.toFixed(3) ?? "")].join(",")),
+          });
+        } finally {
+          file.save().then(() => this._filesChanged());
+        }
+      },
+      true,
+    );
+  }
+
   startWheels() {
     const brakes = this.state.car.modules.find((m) => m.id === "03");
     return this._run(
@@ -792,6 +858,393 @@ export class Garage {
       const found = await link.findUnits(this.state.car, (i, n) => this._patch("tool", { working: `Asking address ${i} of ${n}` }));
       this._found(link, found);
       return found.length ? `Found ${found.length}: ${found.map((m) => m.name).join(", ")}. They are part of the next scan.` : "No further modules.";
+    });
+  }
+
+  /** The way a module answered the last time, or null. */
+  _route(m) {
+    return (this.link?.routes ?? this.store).getRoute(this.state.car.id, m.id);
+  }
+
+  /** How a module is reached, when its values have numbers. */
+  _uds(m) {
+    const route = this._route(m) || m.routes[0];
+    return route.kind === "uds" ? route : null;
+  }
+
+  /** The airbag unit is left alone. */
+  explorable() {
+    return this.allModules().filter((m) => m.id !== "15" && this._uds(m));
+  }
+
+  _explore(fields, block) {
+    return this._run(
+      {
+        begin: () => this._patch("explore", { running: true, message: null, progress: null, ...fields }),
+        fail: (message) => this._patch("explore", { message }),
+        end: () => this._patch("explore", { running: false }),
+        awake: true,
+      },
+      block,
+    );
+  }
+
+  /** Asks one module for every identifier of one part, and keeps what answered as a file. */
+  explore(m, from) {
+    const route = this._uds(m);
+    return this._explore({ ...IDLE_EXPLORE, running: true, unit: m.id, step: `Reading what ${m.name} says about itself` }, async (link) => {
+      const { car } = this.state;
+      const part = from.toString(16).toUpperCase().padStart(4, "0");
+      const file = this.store.record(`${car.id}-${hex3(route.tx)}-${part}`, link.simulated, "txt");
+      const found = [];
+      try {
+        file.line(`${car.name}, ${m.name}, request ${hex3(route.tx)}, identifiers from ${part}`);
+        for (const line of await link.details(route)) file.line(line);
+        await link.explore(route, from, from + EXPLORE_PART - 1, {
+          onFound: (did, data) => {
+            found.push({ did, hex: hex(data), changes: 0 });
+            file.line(`${did.toString(16).toUpperCase().padStart(4, "0")} ${hex(data)}`);
+            this._patch("explore", { found: [...found] });
+          },
+          onStep: (did) => {
+            if (did % 8 === 0) this._patch("explore", { step: `Asking ${m.name}`, progress: (did - from) / EXPLORE_PART });
+          },
+        });
+        if (!found.length) this._patch("explore", { message: "Nothing in this part answers. Try another one." });
+      } finally {
+        file.save().then(() => this._filesChanged());
+      }
+    });
+  }
+
+  /** Reads what was found again and again, and counts what changes. Every change goes into a file. */
+  watchFound() {
+    const { car, explore } = this.state;
+    const m = this.allModules().find((x) => x.id === explore.unit);
+    const route = m && this._uds(m);
+    if (!route) return undefined;
+    return this._explore({ step: `Watching ${m.name}`, rounds: 0 }, async (link) => {
+      const file = this.store.record(`${car.id}-${hex3(route.tx)}-changes`, link.simulated);
+      const found = new Map(explore.found.map((f) => [String(f.did), { ...f, changes: 0 }]));
+      const signals = explore.found.map((f) => ({ key: String(f.did), tx: route.tx, rx: route.rx, did: f.did, decode: hex }));
+      const start = time.now();
+      file.line("elapsed_s,identifier,data");
+      try {
+        for (let rounds = 1; ; rounds++) {
+          checkCancelled(link.signal);
+          await link.readSignals({ signals }, signals, (got) => {
+            for (const [key, now] of Object.entries(got)) {
+              const f = found.get(key);
+              if (now === null || now === f.hex) continue;
+              found.set(key, { ...f, hex: now, changes: f.changes + 1 });
+              file.line(`${((time.now() - start) / 1000).toFixed(2)},${f.did.toString(16).toUpperCase().padStart(4, "0")},${now}`);
+            }
+          });
+          this._patch("explore", { found: [...found.values()], rounds });
+          await sleep(20, link.signal);
+        }
+      } finally {
+        file.save().then(() => this._filesChanged());
+      }
+    });
+  }
+
+  // --- Changing the car ---------------------------------------------------------------------
+
+  _module(id) {
+    return this.allModules().find((m) => m.id === id) || null;
+  }
+
+  /** Modules whose coding and adaptations can be written: those with numbered values, without airbag and keyless. */
+  changeable() {
+    return this.allModules().filter((m) => m.id !== "15" && this._uds(m) && mayChange(this._uds(m)));
+  }
+
+  canWrite(m, did) {
+    const route = this._uds(m);
+    return route !== null && mayChange(route) && mayWrite(route.tx, did);
+  }
+
+  /** One job on the part of the state called `part`. */
+  _job(part, fields, block) {
+    return this._run(
+      {
+        begin: () => this._patch(part, { running: true, message: null, done: null, ...fields }),
+        fail: (message) => this._patch(part, { message }),
+        end: () => this._patch(part, { running: false }),
+        awake: true,
+      },
+      block,
+    );
+  }
+
+  backups() {
+    return this.simulated ? this._simBackups : this.store.backups(this.state.car.id);
+  }
+
+  _keepBackup(m, did, data, info) {
+    const backup = { at: Date.now(), unit: m.id, name: m.name, did, data: hex(data), part: info?.part || "", software: info?.software || "" };
+    if (!this.simulated) return this.store.saveBackup(this.state.car.id, backup);
+    this._simBackups = [backup, ...this._simBackups];
+    return true;
+  }
+
+  /** @param next data to put into the editor, for writing a backup back */
+  readChange(kind, m, did, next = null) {
+    return this._job("change", { ...IDLE_CHANGE, running: true, kind, unit: m.id, did, step: `Reading ${m.name}` }, async (link) => {
+      const got = await link.readData(this._uds(m), [did, ...Object.values(ABOUT)]);
+      const data = got[did];
+      if (!data) throw new IoError(did === CODING ? `${m.name} has no coding of this kind.` : `${m.name} does not have this number.`);
+      const old = next && hexToBytes(next);
+      if (old && old.length !== data.length) throw new IoError("The backup has another length than what the module holds now. Was the module replaced or updated?");
+      this._patch("change", { data, info: aboutText(got), next: old });
+    });
+  }
+
+  /** @param code the login, or null */
+  writeChange(next, code = null) {
+    const { change } = this.state;
+    const m = this._module(change.unit);
+    return this._job("change", { step: `Writing to ${m.name}. Leave the ignition on` }, async (link) => {
+      const keep = (before) => this._keepBackup(m, change.did, before, change.info);
+      const data = await this._withLogin(m, code, () => link.writeData(this._uds(m), change.did, change.data, next, { code, keep }));
+      this._patch("change", { data, next: null, done: "Written and read back. Turn the ignition off for a minute, then on: many modules only look at it then." });
+    });
+  }
+
+  /** Runs what needs a login. One that a module refused is not sent to it again. */
+  async _withLogin(m, code, fn) {
+    if (code === null) return fn();
+    const login = [this.simulated, this.state.car.id, m.id, code].join("/");
+    if (this._refusedLogins.has(login)) throw new IoError("The module refused this login before. Another try could lock it, so it was not sent.");
+    try {
+      return await fn();
+    } catch (e) {
+      if (e.login) this._refusedLogins.add(login);
+      throw e;
+    }
+  }
+
+  /** Reads the coding of every module, into the browser and into a file. */
+  saveCodings() {
+    return this._job("change", { ...IDLE_CHANGE, running: true, kind: "coding", step: "Reading every coding" }, async (link) => {
+      const { car } = this.state;
+      const file = this.store.record(`${car.id}-codings`, link.simulated, "txt");
+      let saved = 0;
+      try {
+        for (const m of this.allModules().filter((x) => this._uds(x))) {
+          this._patch("change", { step: `Reading ${m.name}` });
+          let got;
+          try {
+            got = await link.readData(this._uds(m), [CODING, ...Object.values(ABOUT)]);
+          } catch (e) {
+            if (!(e instanceof IoError) || e instanceof LinkLost || e instanceof BusError) throw e;
+            file.line(`${m.id} ${m.name}: ${e.message}`);
+            continue;
+          }
+          const info = aboutText(got);
+          file.line(`${m.id} ${m.name}: ${got[CODING] ? hex(got[CODING]) : "no coding"} | ${Object.values(info).filter(Boolean).join(" | ")}`);
+          if (got[CODING] && this._keepBackup(m, CODING, got[CODING], info)) saved++;
+        }
+      } finally {
+        file.save().then(() => this._filesChanged());
+      }
+      this._patch("change", { done: `${saved} codings saved in this browser. The same as a file is under Recordings in Tools.` });
+    });
+  }
+
+  // --- Service functions --------------------------------------------------------------------
+
+  _service(job, step, block) {
+    // What another job found or said must not show up under this one.
+    const { counters, battery } = this.state.service;
+    return this._job("service", { ...IDLE_SERVICE, running: true, counters, battery, job, step }, block);
+  }
+
+  async _counters(link) {
+    const got = await link.readData(this._uds(this._module("17")), SERVICE_COUNTERS.map(([did]) => did));
+    const counters = SERVICE_COUNTERS.filter(([did, , bytes]) => got[did]?.length === bytes).map(([did, label, , show]) => ({ did, label, value: show(got[did]) }));
+    this._patch("service", { counters });
+    return got;
+  }
+
+  readService() {
+    return this._service("reminder", "Reading the cluster", async (link) => {
+      await this._counters(link);
+      if (!this.state.service.counters.length) throw new IoError("This cluster keeps its service counters somewhere else.");
+    });
+  }
+
+  /** Starts the inspection interval again. */
+  resetInspection() {
+    return this._service("reminder", "Writing to the cluster. Leave the ignition on", async (link) => {
+      const m = this._module("17");
+      const got = await this._counters(link);
+      if (!INSPECTION.every((did) => got[did]?.length === 2)) throw new IoError("This cluster does not have the two counters of the inspection as expected, so nothing was written.");
+      for (const did of INSPECTION) {
+        if (u16(got[did], 0) === 0) continue;
+        await link.writeData(this._uds(m), did, got[did], Uint8Array.of(0, 0), { keep: (before) => this._keepBackup(m, did, before) });
+      }
+      await this._counters(link);
+      this._patch("service", { done: "The inspection starts again from zero. Turn the ignition off and on to see it in the cluster." });
+    });
+  }
+
+  readBattery() {
+    return this._service("battery", "Reading the gateway", async (link) => {
+      const data = (await link.readData(this._uds(this._module("19")), [BATTERY]))[BATTERY];
+      if (!data) throw new IoError("This gateway does not keep a battery record under the known number.");
+      this._patch("service", { battery: data });
+    });
+  }
+
+  /** Tells the gateway that a new battery of the same size and kind is in. */
+  registerBattery() {
+    const { battery } = this.state.service;
+    return this._service("battery", "Writing to the gateway. Leave the ignition on", async (link) => {
+      const m = this._module("19");
+      const next = battery && nextBattery(battery);
+      if (!next) throw new IoError("This battery record does not look like the known ones, so nothing was written.");
+      const keep = (before) => this._keepBackup(m, BATTERY, before);
+      const write = (code) => this._withLogin(m, code, () => link.writeData(this._uds(m), BATTERY, battery, next, { code, keep }));
+      let after;
+      try {
+        after = await write(null);
+      } catch (e) {
+        if (!(e instanceof Refused) || e.code !== NEEDS_LOGIN) throw e;
+        after = await write(LOGINS[m.id][0][0]);
+      }
+      this._patch("service", { battery: after, done: "The gateway has a new serial number, so it treats the battery as new. Turn the ignition off and on." });
+    });
+  }
+
+  /** @param key one of ROUTINES */
+  runRoutine(key) {
+    const r = ROUTINES[key];
+    const m = this._module(r.unit);
+    return this._service(key, `Asking ${m.name} whether it knows this`, async (link) => {
+      const onStatus = (now) => this._patch("service", { step: `${m.name} is working${now.length ? ` (${hex(now, " ")})` : ""}` });
+      const { status, ended } = await this._withLogin(m, r.code ?? null, () => link.routine(this._uds(m), r, onStatus));
+      const said = status.length ? ` Its last answer was ${hex(status, " ")}.` : "";
+      this._patch("service", { done: ended ? `${m.name} says it has ended.${said}` : `Started, and the time is over. The module did not say that it has ended.${said}` });
+    });
+  }
+
+  // --- Output tests -------------------------------------------------------------------------
+
+  /** Modules whose outputs can be looked for, and those that lead through their own tests. */
+  outputModules() {
+    const found = this.changeable().filter((m) => OUTPUT_UNITS.includes(m.id));
+    const guided = this.allModules().filter((m) => {
+      const route = m.id !== "15" && this._route(m);
+      return route && ["kwp", "tp20", "kline"].includes(route.kind) && mayChange(route);
+    });
+    return { found, guided };
+  }
+
+  outputs(m) {
+    return this.simulated ? this._simOutputs[m.id] || [] : this.store.outputs(this.state.car.id, m.id);
+  }
+
+  _setOutputs(m, list) {
+    if (this.simulated) this._simOutputs[m.id] = list;
+    else this.store.setOutputs(this.state.car.id, m.id, list);
+    this._patch("outputs", {}); // the screen reads the list again
+  }
+
+  nameOutput(m, did, name) {
+    this._setOutputs(m, this.outputs(m).map((o) => (o[0] === did ? [did, name] : o)));
+  }
+
+  findOutputs(m, from) {
+    return this._job("outputs", { ...IDLE_OUTPUTS, running: true, unit: m.id, step: `Asking ${m.name}`, progress: 0 }, async (link) => {
+      let n = 0;
+      const locked = await link.findOutputs(this._uds(m), from, from + EXPLORE_PART - 1, {
+        onFound: (did) => {
+          n++;
+          if (!this.outputs(m).some((o) => o[0] === did)) this._setOutputs(m, [...this.outputs(m), [did, ""]].sort((a, b) => a[0] - b[0]));
+        },
+        onStep: (did) => {
+          if (did % 8 === 0) this._patch("outputs", { progress: (did - from) / EXPLORE_PART });
+        },
+      });
+      this._patch("outputs", { done: `${n ? `${n} outputs answer in this part.` : "No outputs in this part. Try another one."}${locked ? ` ${locked} more want a login, so they are left alone.` : ""}`,
+      });
+    });
+  }
+
+  tryOutput(m, did, state) {
+    return this._job("outputs", { ...IDLE_OUTPUTS, running: true, unit: m.id, trying: did, step: "Watch and listen" }, (link) => link.tryOutput(this._uds(m), did, state, TRY_SECONDS));
+  }
+
+  /** A KWP2000 module leads through its own outputs. Each one waits for `goOn`, twice: on, and on to the next. */
+  guideOutputs(m) {
+    return this._job("outputs", { ...IDLE_OUTPUTS, running: true, unit: m.id, step: `Asking ${m.name}` }, async (link) => {
+      await Promise.race([this._getTexts(), sleep(5000, link.signal)]);
+      const { car } = this.state;
+      await link.kwpOutputs(car, m, async (kwp) => {
+        const seen = new Set();
+        for (;;) {
+          const number = await this._dueOutput(link, kwp);
+          if (number === null || number === NO_MORE_OUTPUTS || seen.has(number)) break;
+          seen.add(number);
+          const [code, text] = this.texts.describeNumber(number, m.id, car);
+          this._patch("outputs", { current: { code, text }, on: false, step: "Ready" });
+          await this._untilGoOn(link, kwp);
+          await kwp.stepOutputs();
+          this._patch("outputs", { on: true, step: "On" });
+          await this._untilGoOn(link, kwp);
+          await kwp.stepOutputs();
+        }
+        this._patch("outputs", { current: null, done: seen.size ? `Through all ${seen.size} outputs.` : "This module names no outputs." });
+      });
+    });
+  }
+
+  goOn() {
+    this._goOn?.();
+  }
+
+  /** The output that is due. A module may need a moment to name it. */
+  async _dueOutput(link, kwp) {
+    for (let i = 0; i < 8; i++) {
+      const number = await kwp.output();
+      if (number !== null) return number;
+      await sleep(250, link.signal);
+    }
+    return null;
+  }
+
+  /** Waits for a tap, and keeps the session awake meanwhile. */
+  async _untilGoOn(link, kwp) {
+    let tapped = false;
+    this._goOn = () => {
+      tapped = true;
+    };
+    for (let n = 1; !tapped; n++) {
+      await sleep(100, link.signal);
+      if (n % 10 === 0) await kwp.output();
+    }
+    this._goOn = null;
+  }
+
+  /** Runs one basic settings group of a KWP2000 module until stopped, and shows its values. */
+  basicSetting(m, group) {
+    return this._job("outputs", { ...IDLE_OUTPUTS, running: true, unit: m.id, group, step: `Group ${group} on ${m.name}` }, (link) =>
+      link.kwpBasic(this.state.car, m, group, async (kwp) => {
+        for (;;) {
+          this._patch("outputs", { values: await kwp.basic(group) });
+          await sleep(500, link.signal);
+        }
+      }),
+    );
+  }
+
+  // --- Emission tests -----------------------------------------------------------------------
+
+  readEmissions() {
+    return this._job("emissions", { ...IDLE_EMISSIONS, running: true, step: "Asking the engine computer" }, async (link) => {
+      this._patch("emissions", { result: await link.emissions((step) => this._patch("emissions", { step })) });
     });
   }
 

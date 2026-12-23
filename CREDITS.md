@@ -80,11 +80,26 @@ in `art-recipes/sources.lock.json`.
 Hand-maintained.
 
 - **[OBDb](https://github.com/OBDb)**, [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/):
-  the Golf data identifiers in `src/Pages/Car/core/cars.mjs` and the recorded
+  the Golf's battery, brake, cluster and climate identifiers in
+  `src/Pages/Car/core/golfSignals.mjs` and the recorded
   answers in `src/Pages/Car/core/protocol.test.mjs`, from
   [Volkswagen-Golf](https://github.com/OBDb/Volkswagen-Golf) and
   [Porsche-Cayenne](https://github.com/OBDb/Porsche-Cayenne). A selection,
   rewritten as JavaScript definitions; those parts stay under CC BY-SA 4.0.
+- **[SimosTools](https://github.com/Switchleg1/SimosTools)** and
+  **[MQBSimosLogVariables](https://github.com/bri3d/MQBSimosLogVariables)**: which
+  identifiers the engine and gearbox computers answer to, their scales, and
+  which fault codes the engine computer can set. Only those facts are used, in
+  `golfSignals.mjs` and `golfCodes.mjs`; names and descriptions are our own.
+- **[kw1281test](https://github.com/gmenounos/kw1281test)**, MIT: the requests
+  for output tests and basic settings of KWP2000 modules, in `kwp.mjs`. The code
+  is our own.
+- **[CarPort](https://carport-obd.com/en/wiki)**: the numbers of the service
+  functions in `src/Pages/Car/core/services.mjs`, from its public documentation.
+- **[openpilot](https://github.com/commaai/openpilot)** and
+  **[OVMS](https://github.com/openvehicles/Open-Vehicle-Monitoring-System-3)**:
+  the order of steps for writing a coding, in `change.mjs`, and the steering's
+  coding bits. Facts only.
 - **[Caruspex](https://github.com/SenseiIssei/Caruspex)**, MIT: the fault texts
   in `public/assets/car/dtc.txt` (converted), the failure types in
   `src/Pages/Car/core/faultText.mjs`, and several module addresses in `cars.mjs`.

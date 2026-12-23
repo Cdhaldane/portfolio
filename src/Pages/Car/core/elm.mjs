@@ -1,6 +1,6 @@
-import { bytesOf, hex, hex2, hex3, hexToBytes, toAscii } from "./bytes.mjs";
+import { bytesOf, concat, hex, hex2, hex3, hexToBytes, toAscii } from "./bytes.mjs";
 import { AdapterTimeout, BusError, IoError, NoAnswer } from "./errors.mjs";
-import { check, checkAt } from "./guard.mjs";
+import { CLEAR, check, checkAt } from "./guard.mjs";
 import { assemble } from "./isotp.mjs";
 import { checkCancelled, sleep, time } from "./time.mjs";
 
@@ -21,6 +21,8 @@ import { checkCancelled, sleep, time } from "./time.mjs";
 export const Mode = { NONE: "none", ISOTP: "isotp", RAW: "raw", KLINE: "kline" };
 
 const PENDING = 0x78;
+/** What an ELM327 can put into one request by itself. */
+const MAX_REQUEST = 7;
 const RAW_WAIT_MS = 152;
 const TESTER_PRESENT = bytesOf(0x3e, 0x00);
 const RESTARTED = /LV RESET|ERR94|ELM327 v/i;
@@ -83,8 +85,9 @@ export class Elm327 {
     /** Set around requests whose answer must not end up in a shared log. */
     this.hideAnswers = false;
 
-    /** The adapter understands the "how many answers to expect" digit. */
+    /** The adapter understands the "how many frames to expect" digit, also after a request that fills a frame. */
     this._countWorks = true;
+    this._longCountWorks = true;
     /** The adapter lets us write the flow control frames. */
     this._ownFlowControl = true;
     /** Pause between the frames of a long answer, in ms. Raised when the adapter's buffer overflows. */
@@ -293,9 +296,11 @@ export class Elm327 {
    * One request to one control unit and its complete answer, waiting out "response pending".
    *
    * @param waitMs how long the unit may take for each frame
+   * @param permit for a request that changes something, see guard.mjs
    */
-  async isoTp(tx, rx, payload, waitMs = 200, clearAllowed = false) {
-    check(payload, clearAllowed);
+  async isoTp(tx, rx, payload, waitMs = 200, permit = null) {
+    check(payload, permit, tx);
+    if ((permit && permit !== CLEAR) || payload.length > MAX_REQUEST) return this._once(tx, rx, payload);
     await this.useIsoTp();
     await this._set("SH", `SH${hex3(tx)}`);
     await this._set("CRA", `CRA${hex3(rx)}`);
@@ -332,6 +337,77 @@ export class Elm327 {
     throw failure;
   }
 
+  /**
+   * Says something exactly once: a second "start" or "write" could do harm, and a second login counts as a
+   * wrong one. A unit that needs time says so, and is then waited for with "tester present".
+   */
+  async _once(tx, rx, payload) {
+    await this.useIsoTp();
+    await this._set("SH", `SH${hex3(tx)}`);
+    await this._set("CRA", `CRA${hex3(rx)}`);
+    await this._flowControl(tx);
+    const long = payload.length > MAX_REQUEST;
+    if (!long) await this._set("ST", "STFF");
+    try {
+      let lines = long ? await this._sendLong(rx, payload) : await this.command(hex(payload), 8000);
+      const frames = [];
+      for (let waited = 0; waited < 12; waited++) {
+        throwBusProblem(lines);
+        frames.push(...parseFrames(lines).filter((f) => f.id === rx));
+        const answers = assemble(frames).filter((m) => m[0] === payload[0] + 0x40 || (m[0] === 0x7f && m[1] === payload[0]));
+        const final = answers.filter((m) => !(m[0] === 0x7f && m[2] === PENDING)).pop();
+        if (final) return final;
+        const begun = long && frames.length > 0 && frames[frames.length - 1].data[0] >> 4 === 1;
+        if (!answers.length && !begun) throw new NoAnswer("Sent once, but not answered");
+        // Unformatted, the adapter may leave asking for the rest of a long answer to us.
+        lines = await this.command(begun ? `3000${hex2(this._separation)}` : long ? "023E005555555555" : "3E00", 8000);
+      }
+      throw new NoAnswer("Still busy (response pending)");
+    } finally {
+      if (long) await this.shield(() => this.at("CAF1")).catch(() => this._forget());
+    }
+  }
+
+  /**
+   * An ELM327 formats requests of up to seven bytes. A longer one goes out frame by frame, unformatted: the
+   * first frame, the unit's "go on", then the rest. Until the last frame has arrived the unit does nothing.
+   *
+   * @return the lines after the last frame
+   */
+  async _sendLong(rx, payload) {
+    // Whatever happens from here on, the next request sets the adapter up again.
+    this.mode = Mode.NONE;
+    this._settings.clear();
+    if (!(await this.at("CAF0"))) throw new IoError("This adapter cannot send requests this long");
+    const goOn = (lines) => {
+      throwBusProblem(lines);
+      const d = parseFrames(lines).find((f) => f.id === rx && f.data[0] >> 4 === 3)?.data;
+      if (d?.[0] !== 0x30) throw new IoError("The module did not take a long request, so nothing was changed");
+      return { block: d[1], pause: d[2] <= 0x7f ? d[2] : 1 };
+    };
+    await this.at("ST40");
+    const first = concat(bytesOf(0x10 | (payload.length >> 8), payload.length), payload.slice(0, 6));
+    let { block, pause } = goOn(await this._counted(first, 3000));
+    await this.at("ST0A"); // nobody answers the frames in between
+    for (let at = 6, n = 1; ; at += 7, n++) {
+      const frame = new Uint8Array(8).fill(0x55);
+      frame[0] = 0x20 | (n & 0x0f);
+      frame.set(payload.slice(at, at + 7), 1);
+      if (pause > 20) await sleep(pause, this.signal);
+      if (at + 7 >= payload.length) {
+        await this.at("STFF");
+        return this.command(hex(frame), 8000);
+      }
+      if (block && n % block === 0) {
+        await this.at("ST40");
+        ({ block, pause } = goOn(await this._counted(frame, 3000)));
+        await this.at("ST0A");
+      } else {
+        throwBusProblem(await this.command(hex(frame), 3000));
+      }
+    }
+  }
+
   /** Prepares `ping`: answers of every unit in the 7xx range get through, so only the header changes. */
   async preparePing(waitMs = 152) {
     await this.useIsoTp();
@@ -360,24 +436,36 @@ export class Elm327 {
     return parseFrames(lines);
   }
 
-  /** One OBD-II request that is answered in a single frame, as fast as the adapter allows. */
-  async fastObd(payload, tx = 0x7e0, rx = 0x7e8) {
-    check(payload);
+  /**
+   * A read whose answer is `size` bytes long, as fast as the adapter allows: it is told how many frames to
+   * wait for. The answer can be a refusal. Null when nothing complete came; `isoTp` then finds out why.
+   */
+  async fastRead(tx, rx, payload, size, permit = null) {
+    check(payload, permit, tx);
     await this.useIsoTp();
     await this._set("SH", `SH${hex3(tx)}`);
     await this._set("CRA", `CRA${hex3(rx)}`);
+    if (size > 7) await this._flowControl(tx);
     await this._set("ST", "ST32");
-    const lines = await this._counted(payload, 3000);
+    const lines = await this._counted(payload, 3000, null, size > 7 ? 1 + Math.ceil((size - 6) / 7) : 1);
     throwBusProblem(lines);
-    return assemble(parseFrames(lines).filter((f) => f.id === rx)).find((m) => m[0] === payload[0] + 0x40) || null;
+    const refused = (m) => m[0] === 0x7f && m[1] === payload[0] && m[2] !== PENDING;
+    return assemble(parseFrames(lines).filter((f) => f.id === rx)).find((m) => m[0] === payload[0] + 0x40 || refused(m)) || null;
   }
 
-  /** With a trailing 1 the adapter stops waiting after the first answer. */
-  async _counted(data, timeoutMs, stopAt = null) {
-    if (this._countWorks) {
-      const lines = await this.command(`${hex(data)}1`, timeoutMs, stopAt);
+  /** One OBD-II request that is answered in a single frame. */
+  async fastObd(payload, tx = 0x7e0, rx = 0x7e8) {
+    const m = await this.fastRead(tx, rx, payload, 7);
+    return m && m[0] !== 0x7f ? m : null;
+  }
+
+  /** With a digit at the end the adapter stops waiting after that many frames. */
+  async _counted(data, timeoutMs, stopAt = null, frames = 1) {
+    const works = data.length > 6 ? "_longCountWorks" : "_countWorks";
+    if (this[works] && frames < 16) {
+      const lines = await this.command(hex(data) + frames.toString(16).toUpperCase(), timeoutMs, stopAt);
       if (!lines.includes("?")) return lines;
-      this._countWorks = false;
+      this[works] = false;
     }
     return this.command(hex(data), timeoutMs, stopAt);
   }
@@ -480,8 +568,8 @@ export class Elm327 {
     await this.at(`WM81${hex2(target)}F13E`); // what the adapter sends by itself to keep the line awake
   }
 
-  async kline(payload, clearAllowed = false) {
-    check(payload, clearAllowed);
+  async kline(payload, permit = null) {
+    check(payload, permit);
     this._need(Mode.KLINE);
     const lines = await this.command(hex(payload), 8000);
     throwBusProblem(lines);

@@ -1,4 +1,6 @@
-import { hex2, hex3, i16, u16 } from "./bytes.mjs";
+import { hex2, hex3 } from "./bytes.mjs";
+import { SIMOS_NOTES } from "./golfCodes.mjs";
+import { GOLF_SETS, GOLF_SIGNALS } from "./golfSignals.mjs";
 
 /*
  * The two cars: which control units they have, how each can be reached, and
@@ -54,23 +56,7 @@ const unit = (id, name, routes, extra = {}) => ({ id, name, routes, onlyParked: 
 
 // --- 2017 Golf R (Mk7, MQB) -----------------------------------------------------------------
 // Units speak UDS on 11-bit CAN and answer on request + 6A. Addresses: opendbc, OVMS and OBDb, as
-// collected by Caruspex. The identifiers below have recorded answers from 2017 Golfs in OBDb.
-
-/** A live value read from a unit other than through OBD-II. `need` is how many bytes it takes. */
-const did = (key, name, u, tx, id, low, high, need, decode) => ({
-  key,
-  name,
-  unit: u,
-  tx,
-  rx: tx + 0x6a,
-  did: id,
-  low,
-  high,
-  decode: (d) => (d.length < need ? null : decode(d)),
-});
-
-const wheel = (d) => u16(d, 0) / 10;
-const brakeTemp = (at) => (d) => i16(d, at) * 0.5;
+// collected by Caruspex.
 
 export const GOLF = {
   id: "golf",
@@ -95,26 +81,8 @@ export const GOLF = {
     unit("5F", "Infotainment", [uds(0x773)]),
     unit("A5", "Front camera (Lane Assist)", [uds(0x74f)]),
   ],
-  signals: [
-    did("batv", "Battery voltage (gateway)", "V", 0x710, 0x2a07, 9, 16, 2, (d) => u16(d, 0) / 1000 + 4),
-    did("bata", "Battery current", "A", 0x710, 0x2a09, -100, 100, 4, (d) => ((u16(d, 0) << 16) | u16(d, 2)) / 1000),
-    did("batt", "Battery temperature", "°C", 0x710, 0x2a0b, -40, 80, 1, (d) => d[0] - 40),
-    did("batsoc", "Battery charge", "%", 0x710, 0x2a0c, 0, 100, 1, (d) => d[0]),
-    did("batr", "Battery resistance", "mΩ", 0x710, 0x2a0e, 0, 20, 1, (d) => d[0] / 5),
-    did("wfl", "Wheel speed, front left", "km/h", 0x713, 0x1800, 0, 200, 2, wheel),
-    did("wfr", "Wheel speed, front right", "km/h", 0x713, 0x1801, 0, 200, 2, wheel),
-    did("wrl", "Wheel speed, rear left", "km/h", 0x713, 0x1802, 0, 200, 2, wheel),
-    did("wrr", "Wheel speed, rear right", "km/h", 0x713, 0x1803, 0, 200, 2, wheel),
-    did("bfl", "Brake temperature, front left", "°C", 0x713, 0x180c, 0, 600, 3, brakeTemp(1)),
-    did("bfr", "Brake temperature, front right", "°C", 0x713, 0x180c, 0, 600, 5, brakeTemp(3)),
-    did("brl", "Brake temperature, rear left", "°C", 0x713, 0x180c, 0, 600, 7, brakeTemp(5)),
-    did("brr", "Brake temperature, rear right", "°C", 0x713, 0x180c, 0, 600, 9, brakeTemp(7)),
-    did("cabin", "Cabin temperature", "°C", 0x746, 0x2613, -20, 60, 2, (d) => i16(d, 0) / 10),
-    did("evapt", "A/C, after evaporator", "°C", 0x746, 0x2612, -20, 60, 1, (d) => ((d[0] << 24) >> 24) * 0.333),
-    did("refp", "A/C refrigerant pressure", "bar", 0x746, 0x2605, 0, 35, 1, (d) => d[0] / 5),
-    did("flapl", "Blend flap, left", "%", 0x746, 0x2622, 0, 100, 3, (d) => d[2] / 2),
-    did("flapr", "Blend flap, right", "%", 0x746, 0x2626, 0, 100, 3, (d) => d[2] / 2),
-  ],
+  signals: GOLF_SIGNALS,
+  sets: GOLF_SETS,
   // What a code tends to mean on this car, by how it starts.
   known: [
     ["U0212", "Somebody lost contact with the steering column module (J527). It handles the wheel buttons."],
@@ -132,14 +100,36 @@ export const GOLF = {
     ["P3019", "Exhaust flap N321. Check the connectors at the rear."],
     ["P3022", "Exhaust flap N322. Check the connectors at the rear."],
     ["P3023", "Exhaust flap N322. Check the connectors at the rear."],
+    ...SIMOS_NOTES,
   ],
-  defaultGauges: ["rpm", "speed", "map", "ect", "iat", "batv"],
+  defaultGauges: GOLF_SETS[0].keys,
   tasks: [
     { job: "watch", title: "Catch the dropouts", why: "Shows which module goes silent first, over a whole drive." },
     { job: "faultNow", title: "It's happening right now", why: "Reads the modules involved while the fault is live. Don't switch off first." },
     { job: "handle", title: "Passenger door handle", why: "Tells a bad KESSY handle from bad door wiring." },
+    { job: "engine", title: "Boost and knock", why: "Logs a drive and compares boost, knock, fuel pressure and misfires with what the engine asked for." },
     { job: "charge", title: "Charging voltage", why: "Checks the alternator with the engine running." },
   ],
+  /** What changes the car or tests a part of it, by group. */
+  services: {
+    Service: [
+      { job: "reminder", title: "Service reminder", why: "What is due, and a reset after the inspection or an oil change." },
+      { job: "battery", title: "New battery", why: "Tells the car, so it charges the new one as new." },
+      { job: "pads", title: "Rear brake pads", why: "Winds the electric parking brake back, and out again." },
+      { job: "steering", title: "Steering angle sensor", why: "Teaches it straight ahead again, after an alignment or steering work." },
+      { job: "throttle", title: "Throttle", why: "Teaches the engine its end stops, after cleaning or replacing it." },
+    ],
+    Test: [
+      { job: "emissions", title: "Emission test", why: "Whether the car would pass, the frozen values and the measured results." },
+      { job: "outputs", title: "Outputs", why: "Finds what a body module can switch, and tries it for a few seconds." },
+    ],
+    Change: [
+      { job: "coding", title: "Coding", why: "Switches features of a module on and off, byte by byte, with a backup." },
+      { job: "adapt", title: "Adaptations", why: "Single settings of a module, such as service intervals." },
+    ],
+  },
+  cannot:
+    "Not here, because nobody has published how: resets for the all-wheel drive and the DSG, and names for the outputs. Left out on purpose: the airbag module, keys and immobiliser, the odometer, and new software.",
   warning: null,
 };
 
@@ -184,6 +174,11 @@ export const CAYENNE = {
     cayenne(0x76, "Park assist", [uds(0x70a)]),
   ],
   signals: [],
+  sets: [
+    { name: "Daily", keys: ["rpm", "ect", "vpwr", "stft1", "stft2", "speed"] },
+    { name: "Fuel trims", keys: ["rpm", "stft1", "ltft1", "stft2", "ltft2", "lam1", "lam2", "map"] },
+    { name: "Cooling", keys: ["ect", "iat", "aat", "speed"] },
+  ],
   known: [
     ["P1373", "Valve lift, bank 1. Compare the fuel trims of both banks before buying solenoids."],
     ["P0421", "Expected with aftermarket cats."],
@@ -200,6 +195,15 @@ export const CAYENNE = {
     { job: "trims", title: "Valve lift, bank 1", why: "Compares the fuel trims of both banks for P1373." },
     { job: "thermostat", title: "Thermostat", why: "Logs the coolant temperature on the highway for P2181." },
   ],
+  services: {
+    Test: [
+      { job: "emissions", title: "Emission test", why: "Whether the car would pass, the frozen values and the measured results." },
+      { job: "outputs", title: "Output tests", why: "A module switches its parts on one after the other, such as valves, pumps and lamps." },
+      { job: "basic", title: "Basic settings", why: "Runs a numbered procedure of a module and shows its values." },
+    ],
+  },
+  cannot:
+    "Not here: coding and the service reset. This adapter reaches many of this car's modules badly or not at all, and how they want to be written to is not published. A Porsche tool such as Durametric does both.",
   warning: "Noise from one corner together with the ABS light can be a failing wheel bearing. Don't drive it until that corner has been checked on a lift.",
 };
 

@@ -1,9 +1,15 @@
 /* ============================================================
    TWOBAY · /car
-   Self-contained, namespaced under .tb. Graphite with one accent
-   per car, so it is always clear which one is on screen. Red,
-   amber and green only ever mean a state, and each state has its
-   own shape as well.
+   Self-contained, namespaced under .tb. The theme is the car's own
+   instrument cluster at night: the Golf's digital one, blue, and the
+   Cayenne's round dials, ivory on brown. Everything is drawn from
+   the car's tokens, so it is always clear which one is on screen.
+   Red, amber and green only ever mean a state, and each state has
+   its own shape as well.
+
+   Motion follows the car too. Needles move because a reading did,
+   screens come from the side their tab is on, and the dial sweeps
+   once when the ignition answers. Transform and opacity only.
 
    Built for a phone in a car: big targets, one column, its own
    scroller, and the tabs at the thumb. Always dark, and it owns
@@ -13,17 +19,11 @@
 
 .tb,
 .tb-over {
-  --t-ground: #111417;
-  --t-panel: #1b2024;
-  --t-raised: #262d33;
-  --t-line: #343d45;
-  --t-text: #f1f4f6;
-  --t-muted: #a5b1bb;
-  --t-bad: #ff7a6b;
-  --t-warn: #f5b84b;
-  --t-good: #58cf93;
-  --t-accent: #7db2ff;
+  --t-bad: #ff8577;
+  --t-warn: #ffb347;
+  --t-good: #5fd69a;
   --t-ease: cubic-bezier(0.16, 1, 0.3, 1);
+  --t-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
   --t-display: "Space Grotesk", system-ui, sans-serif;
   --t-body: "Inter", system-ui, sans-serif;
   --t-mono: "IBM Plex Mono", ui-monospace, monospace;
@@ -35,13 +35,26 @@
   -webkit-tap-highlight-color: transparent;
 }
 
-.tb[data-car="cayenne"],
-.tb-over[data-car="cayenne"],
-.tb-cars [data-car="cayenne"] {
-  --t-accent: #e3d3b0;
-}
-.tb-cars [data-car="golf"] {
+/* The two clusters. On the car picker, each car wears its own. */
+:is(.tb, .tb-over, .tb-cars button)[data-car="golf"] {
+  --t-ground: #0a1230;
+  --t-bar: #0d1639;
+  --t-panel: #121d45;
+  --t-raised: #1b2a5e;
+  --t-line: #33437f;
+  --t-text: #f0f4ff;
+  --t-muted: #a6b6df;
   --t-accent: #7db2ff;
+}
+:is(.tb, .tb-over, .tb-cars button)[data-car="cayenne"] {
+  --t-ground: #19100b;
+  --t-bar: #1e140e;
+  --t-panel: #281b13;
+  --t-raised: #38271c;
+  --t-line: #58412f;
+  --t-text: #fbf4e9;
+  --t-muted: #c6b3a0;
+  --t-accent: #f0d9ae;
 }
 
 .tb {
@@ -53,15 +66,25 @@
   overflow: hidden;
   background: var(--t-ground);
 }
-/* A breath of the car's colour behind the top. */
-.tb::before {
+/* The light of each cluster behind the top. Choosing the other car fades one into the other. */
+.tb::before,
+.tb::after {
   content: "";
   position: absolute;
-  inset: 0 0 auto;
-  height: 320px;
-  background: radial-gradient(90% 100% at 50% 0%, var(--t-accent), transparent 72%);
-  opacity: 0.09;
+  inset: 0;
+  z-index: -1;
   pointer-events: none;
+  transition: opacity 0.7s ease-out;
+}
+.tb::before {
+  background: radial-gradient(130% 62% at 50% -8%, #22398f, transparent 72%);
+}
+.tb::after {
+  background: radial-gradient(130% 62% at 50% -8%, #5f3d23, transparent 72%);
+}
+.tb[data-car="cayenne"]::before,
+.tb[data-car="golf"]::after {
+  opacity: 0;
 }
 
 :where(.tb, .tb-over) :is(ol, ul) {
@@ -149,7 +172,7 @@
 .tb-bottom {
   position: relative;
   flex: none;
-  background: rgba(17, 20, 23, 0.86);
+  background: var(--t-bar);
 }
 .tb-top {
   display: flex;
@@ -169,6 +192,9 @@
   color: var(--t-muted);
   font-size: 13px;
 }
+.tb-top .tb-node:not(.is-busy) {
+  animation: tb-pop 0.45s var(--t-spring) backwards;
+}
 .tb-top b {
   margin-left: auto;
   font-weight: 500;
@@ -179,7 +205,7 @@
   position: relative;
   flex: 1;
   min-height: 0;
-  overflow-y: auto;
+  overflow: hidden auto;
   overscroll-behavior: contain;
 }
 .tb-view {
@@ -189,8 +215,11 @@
   max-width: 680px;
   margin: 0 auto;
   padding: 18px 16px 32px;
+  animation: tb-way 0.45s var(--t-ease);
 }
+/* From the side, or, where there is no side to come from, from below. */
 .tb-view > * {
+  --rise: calc((1 - var(--way, 0) * var(--way, 0)) * 12px);
   animation: tb-rise 0.5s var(--t-ease) backwards;
 }
 .tb-view > :nth-child(2) {
@@ -207,6 +236,11 @@
   display: grid;
   gap: 6px;
 }
+.tb-title.is-job {
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: 14px;
+}
 .tb-heading {
   margin-top: 12px;
 }
@@ -216,8 +250,9 @@
   padding-bottom: env(safe-area-inset-bottom, 0px);
 }
 .tb-bottom nav {
+  position: relative;
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(5, 1fr);
   max-width: 680px;
   margin: 0 auto;
 }
@@ -236,24 +271,32 @@
 .tb-running:focus-visible {
   outline-offset: -4px;
 }
-.tb-bottom nav button::before {
-  content: "";
+/* One mark that travels between the tabs. Fainter inside a job, which lies behind its tab. */
+.tb-bottom nav > i {
   position: absolute;
-  top: -1px;
-  left: 50%;
-  width: 44px;
-  margin-left: -22px;
-  height: 2px;
-  border-radius: 2px;
+  top: 7px;
+  left: 0;
+  width: 20%;
+  transform: translateX(calc(var(--at) * 100%));
+  transition:
+    transform 0.4s var(--t-ease),
+    opacity 0.25s;
+}
+.tb-bottom nav > i.is-deep {
+  opacity: 0.45;
+}
+.tb-bottom nav > i::before {
+  content: "";
+  display: block;
+  width: 56px;
+  height: 30px;
+  margin: 0 auto;
+  border-radius: 15px;
   background: var(--t-accent);
-  transform: scaleX(0);
-  transition: transform 0.35s var(--t-ease);
+  opacity: 0.2;
 }
 .tb-bottom nav [aria-current] {
   color: var(--t-accent);
-}
-.tb-bottom nav [aria-current]::before {
-  transform: none;
 }
 .tb svg {
   fill: none;
@@ -265,6 +308,10 @@
 .tb-bottom nav svg {
   width: 24px;
   height: 24px;
+  transition: transform 0.2s var(--t-ease);
+}
+.tb-bottom nav button:active svg {
+  transform: scale(0.86);
 }
 
 .tb-running {
@@ -278,6 +325,7 @@
   padding: 0 18px;
   border-bottom: 1px solid var(--t-line);
   font-weight: 500;
+  animation: tb-rise 0.35s var(--t-ease);
 }
 .tb-running i {
   width: 9px;
@@ -307,7 +355,7 @@
   background: var(--t-text);
   color: var(--t-ground);
   font-weight: 500;
-  animation: tb-rise 0.4s var(--t-ease);
+  animation: tb-toast 4.5s linear both; /* as long as Car.jsx shows it */
 }
 
 /* ------------------------------------------------------------- parts -- */
@@ -319,17 +367,21 @@
   gap: 10px;
   padding: 16px;
   border: 1px solid transparent;
-  border-radius: 14px;
+  border-radius: 16px;
   background: var(--t-panel);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
 }
 .tb-panel.is-good {
-  border-color: rgba(88, 207, 147, 0.4);
+  border-color: rgba(95, 214, 154, 0.45);
 }
 .tb-panel.is-warn {
-  border-color: rgba(245, 184, 75, 0.45);
+  border-color: rgba(255, 179, 71, 0.5);
 }
 .tb-panel.is-bad {
-  border-color: rgba(255, 122, 107, 0.55);
+  border-color: rgba(255, 133, 119, 0.6);
+}
+.tb-verdict .tb-node {
+  animation: tb-pop 0.5s 0.15s var(--t-spring) backwards;
 }
 .tb-panel :is(h2, h3) {
   display: flex;
@@ -348,7 +400,7 @@
   gap: 12px;
   transition: transform 0.25s var(--t-ease);
 }
-.tb-link > span {
+.tb-link > span:not(.tb-icon) {
   display: grid;
   flex: 1;
   gap: 2px;
@@ -359,15 +411,32 @@
 .tb-link small {
   font-size: 14px;
 }
-.tb-link svg {
+.tb-chevron {
   flex: none;
   width: 20px;
   height: 20px;
   color: var(--t-accent);
   transition: transform 0.25s var(--t-ease);
 }
+.tb-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 13px;
+  background: var(--t-raised);
+  color: var(--t-accent);
+}
+.tb-icon svg {
+  width: 25px;
+  height: 25px;
+}
 .tb-link:active {
-  transform: scale(0.985);
+  transform: scale(0.98);
+}
+.tb-link:active .tb-chevron {
+  transform: translateX(4px);
 }
 
 .tb-row {
@@ -387,7 +456,7 @@ form.tb-row > button {
   min-height: 50px;
   padding: 0 16px;
   border: 1px solid var(--t-line);
-  border-radius: 12px;
+  border-radius: 14px;
   font: 600 15px/1.25 var(--t-display);
   text-align: center;
   transition:
@@ -396,7 +465,7 @@ form.tb-row > button {
 }
 .tb .tb-btn:active:not(:disabled),
 .tb-over .tb-btn:active:not(:disabled) {
-  transform: scale(0.975);
+  transform: scale(0.96);
 }
 .tb .tb-btn.is-main,
 .tb-over .tb-btn.is-main {
@@ -458,6 +527,10 @@ form.tb-row > button {
   background: var(--t-muted);
   opacity: 0.6;
 }
+.tb-node.is-busy {
+  background: var(--t-accent);
+  animation: tb-breathe 1.1s ease-in-out infinite;
+}
 .tb-node.is-good {
   background: var(--t-good);
 }
@@ -481,10 +554,10 @@ form.tb-row > button {
   gap: 11px;
   padding: 13px 14px;
   border-radius: 12px;
-  background: rgba(245, 184, 75, 0.13);
+  background: rgba(255, 179, 71, 0.14);
 }
 .tb-notice.is-bad {
-  background: rgba(255, 122, 107, 0.15);
+  background: rgba(255, 133, 119, 0.16);
 }
 .tb-notice .tb-node {
   margin-top: 6px;
@@ -617,7 +690,7 @@ form.tb-row > button {
   order: 1;
 }
 .tb-bus li:not(.is-waiting) .tb-node {
-  animation: tb-pop 0.45s var(--t-ease) backwards;
+  animation: tb-pop 0.45s var(--t-spring) backwards;
   animation-delay: calc(var(--i) * 18ms);
 }
 .tb-bus li:is(.is-bad, .is-warn, .is-good) span {
@@ -631,14 +704,20 @@ form.tb-row > button {
   grid-template-columns: 1fr 1fr;
   gap: 10px;
 }
-.tb-cars button {
+.tb .tb-cars button {
+  position: relative;
   display: grid;
   gap: 3px;
-  padding: 14px;
+  padding: 12px 14px 14px;
+  overflow: hidden;
   border: 1px solid var(--t-line);
-  border-radius: 14px;
+  border-radius: 16px;
   background: var(--t-panel);
-  transition: border-color 0.25s;
+  color: var(--t-text);
+  transition: transform 0.2s var(--t-ease);
+}
+.tb .tb-cars button:active:not(:disabled) {
+  transform: scale(0.97);
 }
 .tb .tb-cars button[aria-pressed="true"] {
   border-color: var(--t-accent);
@@ -654,17 +733,154 @@ form.tb-row > button {
 .tb-cars [aria-pressed="true"] strong {
   color: var(--t-accent);
 }
-
-.tb-conn {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
+/* The chosen car rolls up and lights its lamp. Its beam comes on with the connection. */
+.tb .tb-shape {
+  display: block;
+  width: 100%;
+  margin-bottom: 8px;
+  overflow: visible;
+  color: var(--t-accent);
+  stroke-width: 1.5;
+  opacity: 0.5;
+  transform: translateX(-7px);
+  transition:
+    transform 0.6s var(--t-ease),
+    opacity 0.4s;
 }
-.tb-volts {
-  flex: none;
-  font: 500 30px/1 var(--t-mono);
+.tb-cars [aria-pressed="true"] .tb-shape {
+  opacity: 1;
+  transform: none;
+}
+.tb-lamp {
+  fill: currentColor;
+}
+.tb-lamp,
+.tb-beam {
+  stroke: none;
+  opacity: 0;
+  transition: opacity 0.4s;
+}
+.tb-cars [aria-pressed="true"] .tb-lamp {
+  opacity: 1;
+}
+.tb-cars.is-lit [aria-pressed="true"] .tb-beam {
+  opacity: 1;
+  transition-delay: 0.25s;
+}
+
+/* ------------------------------------------------------------- dials -- */
+
+/* The drawing is 200 wide and --h high; --y and --u say where in it the number and its unit stand. */
+.tb-dial {
+  --y: 140;
+  --u: 66;
+  position: relative;
+  width: 100%;
+  max-width: 230px;
+  margin: 0 auto;
+}
+.tb-dial.is-digital {
+  --y: 95;
+  --u: 124;
+}
+.tb-dial svg {
+  display: block;
+  width: 100%;
+  overflow: visible;
+  transition: opacity 0.5s;
+}
+.tb-dial.is-off svg {
+  opacity: 0.55;
+}
+.tb-dial p {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.tb-dial :is(b, small) {
+  position: absolute;
+  right: 0;
+  left: 0;
+  text-align: center;
+  transform: translateY(-50%);
+}
+.tb-dial b {
+  top: calc(var(--y) / var(--h) * 100%);
+}
+.tb-dial small {
+  top: calc(var(--u) / var(--h) * 100%);
+}
+.tb-dial text {
+  fill: var(--t-muted);
+  stroke: none;
+  font: 500 17px var(--t-mono);
+  text-anchor: middle;
+}
+.tb-dial.is-large text {
+  font-size: 11.5px;
+}
+.tb-dial-rim {
+  stroke: var(--t-line);
+  stroke-width: 2;
+}
+.tb-dial-red {
+  stroke: var(--t-bad);
+  stroke-width: 4;
+  stroke-linecap: butt;
+}
+.tb-dial-minor {
+  stroke: var(--t-muted);
+  stroke-width: 1.2;
+}
+.tb-dial-major {
+  stroke: var(--t-text);
+  stroke-width: 2.4;
+}
+.tb-dial-hub {
+  fill: var(--t-raised);
+  stroke: var(--t-accent);
+  stroke-width: 2;
+}
+.tb-needle {
+  stroke: var(--t-accent);
+  stroke-width: 3.4;
+  transform: rotate(calc(-120deg + 240deg * var(--p)));
+  transform-origin: 100px 100px;
+  transition: transform 0.35s ease-out;
+}
+.is-digital .tb-needle {
+  stroke-width: 6;
+}
+.is-large .tb-needle {
+  transition: transform 0.8s var(--t-ease);
+}
+.tb-needle.is-sweep {
+  animation: tb-sweep 1.5s cubic-bezier(0.5, 0, 0.3, 1);
+}
+
+.tb-hero-text {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  animation: tb-rise 0.45s var(--t-ease);
+}
+.tb-hero b {
+  font: 500 36px/1 var(--t-mono);
   font-variant-numeric: tabular-nums;
+  letter-spacing: -0.03em;
+}
+@media (min-width: 600px) {
+  .tb-hero {
+    flex-direction: row;
+    align-items: center;
+    gap: 28px;
+  }
+  .tb-hero .tb-dial {
+    flex: 0 0 230px;
+  }
+  .tb-hero-text {
+    flex: 1;
+  }
 }
 
 /* -------------------------------------------------------------- scan -- */
@@ -685,6 +901,7 @@ form.tb-row > button {
   background: var(--t-line);
 }
 .tb-module {
+  --rise: 12px;
   position: relative;
   min-width: 0;
   animation: tb-rise 0.45s var(--t-ease) backwards;
@@ -702,13 +919,20 @@ form.tb-row > button {
   gap: 0;
   padding: 0;
 }
-.tb .tb-module-head {
+.tb .tb-opener {
   display: flex;
-  align-items: baseline;
-  justify-content: space-between;
+  align-items: center;
   gap: 12px;
   width: 100%;
-  padding: 15px 16px;
+}
+.tb-opener > :first-child {
+  flex: 1;
+}
+.tb-opener[aria-expanded="true"] .tb-chevron {
+  transform: rotate(90deg);
+}
+.tb .tb-module-head {
+  padding: 15px 12px 15px 16px;
 }
 .tb-module-head strong {
   font: 600 16px/1.35 var(--t-display);
@@ -724,9 +948,11 @@ form.tb-row > button {
   color: var(--t-muted);
 }
 .tb-module-body {
+  --rise: -8px;
   display: grid;
   gap: 8px;
   padding: 0 16px 14px;
+  animation: tb-rise 0.3s var(--t-ease);
 }
 .tb-module-body > small {
   overflow-wrap: anywhere;
@@ -756,8 +982,16 @@ form.tb-row > button {
 
 .tb-gauges {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(148px, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;
+}
+@media (min-width: 640px) {
+  .tb-gauges {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .tb-gauge.is-dial {
+    grid-column: span 2;
+  }
 }
 .tb-gauge {
   gap: 6px;
@@ -766,6 +1000,7 @@ form.tb-row > button {
 }
 .tb .tb-gauge h3 {
   align-items: flex-start;
+  justify-content: space-between;
   min-height: 36px;
   color: var(--t-muted);
   font: 400 13px/18px var(--t-body);
@@ -778,14 +1013,74 @@ form.tb-row > button {
   font-variant-numeric: tabular-nums;
   letter-spacing: -0.03em;
 }
+.tb-gauge h3 .tb-node {
+  margin-top: 4px;
+  animation: tb-pop 0.45s var(--t-spring) backwards;
+}
 .tb-gauge > small {
   font-family: var(--t-mono);
   font-size: 12px;
 }
+.tb-gauge.is-dial b {
+  font-size: 23px;
+}
+.tb-gauge.is-dial > small {
+  text-align: center;
+}
+
+.tb-sets {
+  display: flex;
+  gap: 8px;
+  margin: 0 -16px;
+  padding: 0 16px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.tb-sets::-webkit-scrollbar {
+  display: none;
+}
+.tb-sets button {
+  flex: none;
+  min-height: 44px;
+  padding: 0 16px;
+  border: 1px solid var(--t-line);
+  border-radius: 22px;
+  color: var(--t-muted);
+  font: 500 14px/1 var(--t-display);
+  transition: transform 0.2s var(--t-ease);
+}
+.tb .tb-sets button:active:not(:disabled) {
+  transform: scale(0.95);
+}
+.tb .tb-sets button[aria-pressed="true"] {
+  border-color: transparent;
+  background: var(--t-accent);
+  color: var(--t-ground);
+}
+.tb-sets button:focus-visible {
+  outline: 2px solid var(--t-accent);
+  outline-offset: -4px;
+}
+.tb .tb-sets button:disabled {
+  opacity: 0.5;
+}
 
 .tb-checks {
+  min-height: 160px;
   overflow-y: auto;
   overscroll-behavior: contain;
+}
+.tb-checks section + section {
+  margin-top: 14px;
+}
+.tb-over .tb-checks h3 {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 6px 0;
+  background: var(--t-panel);
+  color: var(--t-accent);
+  font: 500 13px/1.4 var(--t-display);
 }
 .tb-checks label {
   display: flex;
@@ -797,11 +1092,34 @@ form.tb-row > button {
 .tb-checks span {
   flex: 1;
 }
-.tb-checks input {
+/* Boxes and switches of our own, so that the tick and the knob can move. */
+:is(.tb, .tb-over) :is(.tb-checks, .tb-switches) input {
+  appearance: none;
+  position: relative;
   flex: none;
-  width: 20px;
-  height: 20px;
-  accent-color: var(--t-accent);
+  width: 24px;
+  height: 24px;
+  margin: 0;
+  border: 1.5px solid var(--t-muted);
+  border-radius: 7px;
+  background: none;
+  cursor: pointer;
+}
+:is(.tb-checks, .tb-switches) input::before {
+  content: "";
+  position: absolute;
+  inset: 1px;
+  background: var(--t-ground);
+  clip-path: polygon(12% 52%, 25% 39%, 41% 55%, 75% 19%, 88% 32%, 41% 81%);
+  transform: scale(0);
+  transition: transform 0.2s var(--t-spring);
+}
+:is(.tb, .tb-over) :is(.tb-checks, .tb-switches) input:checked {
+  border-color: var(--t-accent);
+  background: var(--t-accent);
+}
+:is(.tb-checks, .tb-switches) input:checked::before {
+  transform: none;
 }
 
 /* -------------------------------------------------------------- jobs -- */
@@ -856,7 +1174,7 @@ form.tb-row > button {
 }
 .tb-chips li.is-bad {
   border-color: var(--t-bad);
-  background: rgba(255, 122, 107, 0.18);
+  background: rgba(255, 133, 119, 0.18);
   color: var(--t-text);
 }
 .tb-chips li.is-silent {
@@ -898,6 +1216,116 @@ form.tb-row > button {
   font-size: 13px;
 }
 
+/* ----------------------------------------------------------- service -- */
+
+.tb-field {
+  display: grid;
+  gap: 6px;
+  color: var(--t-muted);
+  font-size: 14px;
+}
+.tb-tests {
+  display: grid;
+  gap: 9px;
+}
+.tb-tests li {
+  display: grid;
+  grid-template-columns: 10px 1fr auto;
+  align-items: center;
+  gap: 12px;
+}
+
+/* A module's data, byte by byte, then one byte bit by bit. */
+.tb-bytes {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(48px, 1fr));
+  gap: 6px;
+}
+.tb-bits {
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  gap: 6px;
+}
+:is(.tb-bytes, .tb-bits) button {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 1px;
+  min-width: 0;
+  min-height: 50px;
+  border: 1px solid var(--t-line);
+  border-radius: 10px;
+  font: 500 16px/1.2 var(--t-mono);
+  font-variant-numeric: tabular-nums;
+}
+:is(.tb-bytes, .tb-bits) button:active:not(:disabled) {
+  transform: scale(0.92);
+}
+:is(.tb-bytes, .tb-bits) small {
+  font: 400 11px/1.2 var(--t-mono);
+}
+.tb .tb-bytes button[aria-pressed="true"] {
+  border-color: var(--t-accent);
+  box-shadow: inset 0 0 0 1px var(--t-accent);
+}
+/* What will be written is told by a mark as well as by the colour. */
+.tb .tb-bytes .is-changed {
+  color: var(--t-warn);
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.tb .tb-bits button[aria-pressed="true"] {
+  animation: tb-press 0.25s var(--t-spring);
+  border-color: transparent;
+  background: var(--t-accent);
+  color: var(--t-ground);
+}
+.tb .tb-bits button[aria-pressed="true"] small {
+  color: inherit;
+}
+
+.tb-switches label {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-height: 56px;
+  cursor: pointer;
+}
+.tb-switches span {
+  display: grid;
+  flex: 1;
+  gap: 2px;
+}
+.tb .tb-switches input {
+  width: 52px;
+  height: 32px;
+  border-radius: 16px;
+}
+.tb-switches input::before {
+  inset: 3.5px auto auto 3.5px;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--t-muted);
+  clip-path: none;
+  transform: none;
+}
+.tb-switches input:checked::before {
+  background: var(--t-ground);
+  transform: translateX(20px);
+}
+@media (forced-colors: active) {
+  :is(.tb, .tb-over) :is(.tb-checks, .tb-switches) input {
+    appearance: auto;
+  }
+  :is(.tb-checks, .tb-switches) input::before {
+    display: none;
+  }
+  .tb-node {
+    forced-color-adjust: none;
+  }
+}
+
 /* ------------------------------------------------------------- tools -- */
 
 .tb-input {
@@ -909,6 +1337,37 @@ form.tb-row > button {
   color: var(--t-text);
   font: 500 16px/1 var(--t-mono); /* 16px, or an iPhone zooms in */
   text-transform: uppercase;
+}
+.tb-input.is-words {
+  font-family: var(--t-body);
+  text-transform: none;
+}
+.tb select.tb-input {
+  width: 100%;
+  font: 500 16px/1 var(--t-body);
+  text-transform: none;
+}
+.tb-codes {
+  display: grid;
+  gap: 12px;
+}
+.tb-codes li {
+  display: grid;
+  gap: 2px;
+}
+.tb-found {
+  display: grid;
+  gap: 6px;
+  font: 400 13px/1.5 var(--t-mono);
+  user-select: text;
+}
+.tb-found li {
+  display: grid;
+  grid-template-columns: 48px 1fr auto;
+  gap: 10px;
+}
+.tb-found span {
+  overflow-wrap: anywhere;
 }
 .tb-input::placeholder {
   color: var(--t-muted);
@@ -950,10 +1409,16 @@ form.tb-row > button {
 .tb-files b {
   font-size: 13px;
   font-weight: 500;
+}
+.tb-files :is(b, small) {
   overflow-wrap: anywhere;
 }
 .tb .tb-files .tb-btn {
   align-self: center;
+}
+.tb-files .tb-input {
+  flex: 1;
+  min-width: 0;
 }
 
 /* ------------------------------------------------------------- sheet -- */
@@ -996,7 +1461,7 @@ form.tb-row > button {
 }
 
 @media (hover: hover) {
-  .tb-link:hover svg {
+  .tb-link:hover .tb-chevron {
     transform: translateX(3px);
   }
   .tb-bottom nav button:hover {
@@ -1009,7 +1474,43 @@ form.tb-row > button {
 @keyframes tb-rise {
   from {
     opacity: 0;
-    transform: translateY(12px);
+    transform: translateY(var(--rise, 12px));
+  }
+}
+@keyframes tb-way {
+  from {
+    transform: translateX(calc(var(--way, 0) * 32px));
+  }
+}
+/* To the end, a moment there, and to wherever the reading is by then. */
+@keyframes tb-sweep {
+  0% {
+    transform: rotate(-120deg);
+  }
+  46%,
+  52% {
+    transform: rotate(120deg);
+  }
+}
+@keyframes tb-press {
+  from {
+    transform: scale(0.86);
+  }
+}
+@keyframes tb-toast {
+  0% {
+    opacity: 0;
+    transform: translateY(14px);
+    animation-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  8%,
+  96% {
+    opacity: 1;
+    transform: none;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(8px);
   }
 }
 @keyframes tb-fade {
@@ -1056,7 +1557,10 @@ form.tb-row > button {
   .tb *,
   .tb *::before,
   .tb *::after,
-  .tb-over * {
+  .tb-over *,
+  .tb-over *::before,
+  .tb::before,
+  .tb::after {
     animation: none !important;
     transition: none !important;
   }

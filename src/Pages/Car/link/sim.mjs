@@ -18,6 +18,8 @@ const two = (v) => {
   return bytesOf(n >> 8, n & 0xff);
 };
 const one = (v) => bytesOf(clamp(Math.trunc(v), 0, 255));
+/** A small negative number, sixteen bits. */
+const minus = (v) => two(v ? 65536 - v : 0);
 const negative = (d, code) => bytesOf(0x7f, d[0], code);
 const codeList = (sid, list) => concat(bytesOf(sid, list.length), ...list.map((c) => bytesOf(c >> 8, c)));
 
@@ -42,6 +44,56 @@ const GOLF_UNITS = {
   0x732: ["KESSY Sim", "5Q0959435", 0x916f1329, 0x91701129],
 };
 
+/** Identifiers and values of the engine and the gearbox, in the units' own scales. */
+const ENGINE_DIDS = {
+  0x39c0: (s) => two(10 * s.manifold),
+  0x39c1: (s) => two(10 * (s.manifold + (s.pull ? 4 : 0))),
+  0x202a: (s) => two(10 * (s.manifold + 3)),
+  0x2029: (s) => two(10 * (s.manifold + 5)),
+  0x39a2: (s) => two(100 * (s.pull ? 78 : 12)),
+  0x39a3: (s) => two(100 * (s.pull ? 80 : 12)),
+  0x1040: (s) => two(163.84 * (s.pull ? 150 : 25)),
+  0x2032: (s) => two(s.pull ? 720 : 14),
+  0x13ca: () => two(99 * 120.6),
+  0x2004: (s) => two(100 * (s.pull ? 9 : 4)),
+  0x200a: () => two(0),
+  0x200b: (s) => minus(s.pull ? 75 : 0),
+  0x200c: (s) => minus(s.pull ? 150 : 0),
+  0x200d: () => two(0),
+  0x2904: () => two(0),
+  0x2027: (s) => two(10 * (s.pull ? 196 : 90)),
+  0x293b: (s) => two(10 * (s.pull ? 200 : 90)),
+  0x2028: () => two(4200),
+  0x10c0: (s) => two(1024 * (s.pull ? 0.86 : 1)),
+  0xf444: (s) => two(32768 * (s.pull ? 0.86 : 1)),
+  0x437c: (s) => two(10 * (s.pull ? 360 : 28)),
+  0xf40c: (s) => two(4 * s.rpm),
+  0x202f: () => two(2731.4 + 960),
+  0x201e: () => two(120),
+};
+const GEARBOX_DIDS = {
+  0x2104: () => two(78),
+  0x100c: (s) => two(20 * (s.pull ? 350 : 20)),
+  0x380c: (s) => two(s.rpm),
+  0x380d: (s) => two(s.rpm * 0.76),
+  0x38eb: (s) => two(100 * (s.pull ? 9.2 : 2.1)),
+  0x38ea: () => two(40),
+};
+
+/** What can be written, per unit: identifier and data. Codings and counters are made up. */
+const GOLF_DATA = {
+  0x714: { 0x0600: "03A602082B00410000020E", 0x2232: "00", 0x2243: "0011F8", 0x2244: "0092", 0x22a4: "0096", 0x22a5: "016D", 0x22a6: "0048", 0x22a7: "0092" },
+  0x710: { 0x0600: "0301000424085F0064000F00010F0000000000000000", 0x2a31: `0045010003${hex(toAscii("VA01234567890"))}` },
+  0x70e: { 0x0600: "3A00083B2473C15A03018C108800C80000000000000000000000000000" },
+  0x712: { 0x0600: "1A010000", 0xf19e: hex(toAscii("EV_SteerAssisMQB")) },
+};
+/** Units that want a login before a write or a routine, and which. */
+const LOGINS = { 0x712: [19249, 28183] };
+const GOLF_ROUTINES = { 0x712: [0x0416], 0x7e0: [0x032e], 0x713: [0x03a0, 0x03a1] };
+const GOLF_OUTPUTS = { 0x70e: [0x0a10, 0x0a11, 0x0a2c], 0x746: [0x0105] };
+/** The outputs the Cayenne's engine and level control lead through. */
+const TP_OUTPUTS = { 0x34: [0x04f1, 0x0272, 0x04ab] };
+
 const TP_UNITS = {
   0x03: ["7L0907379 ESP SIMULATED", [[0x011b, 0xa9]]],
   0x34: ["7L0907553 LEVEL SIMULATED", []],
@@ -56,15 +108,25 @@ export class SimTransport {
    * @param lacks      commands to answer with "?", like a cheap clone
    * @param restartAt  the adapter restarts once at this time, as on a voltage dip
    * @param fixedSpeed fixed road speed; null lets the Golf drive around
+   * @param logins     units that want a login, on top of those that always do
+   * @param stubborn   units say yes to a write and keep their old data
    */
-  constructor(car, { latencyMs = 12, dropFrom = 40_000, dropTo = 75_000, lacks = [], restartAt = null, fixedSpeed = null } = {}) {
+  constructor(car, { latencyMs = 12, dropFrom = 40_000, dropTo = 75_000, lacks = [], restartAt = null, fixedSpeed = null, oneByOne = false, stubborn = false, logins = {} } = {}) {
     this.label = "Simulator";
     this.simulated = true;
     this.incoming = new Inbox();
     /** Every request that reached the pretend bus, for the tests. */
     this.busRequests = [];
 
-    Object.assign(this, { car, latencyMs, dropFrom, dropTo, lacks, restartAt, fixedSpeed });
+    Object.assign(this, { car, latencyMs, dropFrom, dropTo, lacks, restartAt, fixedSpeed, oneByOne, stubborn, logins: { ...LOGINS, ...logins } });
+    /** "off" or "on" once a job wants the engine that way; null leaves it running. */
+    this.engine = null;
+    /** What was written, and how each unit is being talked to. */
+    this.written = new Map();
+    this.sessions = new Map();
+    this.longRequest = null;
+    this.held = [];
+    this.kwpTest = null;
     this.start = time.now();
     this.input = "";
     this.last = "";
@@ -174,10 +236,12 @@ export class SimTransport {
     if (this.protocol === "4" || this.protocol === "5") return this._kline(data);
     // Without formatting the bytes are the frame itself. To a UDS unit "01 04" then is service 04.
     let frames;
+    if (this.formatting && data.length > 7) return ["?"];
     if (this.formatting) frames = this._isoTp(this.header, data);
+    else if (this.header >= 0x700 && this.protocol === "6" && !this.variable && data[0] >> 4 >= 1 && data[0] >> 4 <= 3) frames = this._longFrame(this.header, data);
     else if (this.header >= 0x700 && data[0] >= 1 && data[0] <= 7) frames = this._isoTp(this.header, data.slice(1, 1 + data[0]));
     else frames = this._rawFrame(this.header, data, single);
-    if (single) frames = frames.slice(0, 1);
+    if (single) frames = frames.slice(0, parseInt(line.slice(-1), 16));
     const lines = frames.filter(([id]) => this.filter === null || this.filter === id).map(([id, d]) => (this.headers ? hex3(id) : "") + hex(d));
     return lines.length ? lines : ["NO DATA"];
   }
@@ -199,7 +263,45 @@ export class SimTransport {
   /** Drives and stops in turn, so clearing codes can be tried as well as refused. */
   _speed() {
     if (this.fixedSpeed !== null) return this.fixedSpeed;
+    if (this.engine) return 0;
     return this.car === "golf" ? Math.max(0, this._wave(-70, 105, 61)) : 0;
+  }
+
+  _driving() {
+    const speed = this._speed();
+    const pull = speed > 60;
+    return { pull, rpm: speed > 0 ? 1300 + speed * 30 : this.engine === "off" ? 0 : 710, manifold: pull ? 212 : speed > 0 ? 80 : 34 };
+  }
+
+  /** The frames of a request that was cut up by the page. */
+  _longFrame(tx, d) {
+    const kind = d[0] >> 4;
+    if (kind === 3) return this.held;
+    if (kind === 1) {
+      this.longRequest = { size: ((d[0] & 0x0f) << 8) | d[1], data: d.slice(2), next: 1 };
+      return this._golfHas(tx) ? [[this._answerId(tx), bytesOf(0x30, 2, 1, 0, 0, 0, 0, 0)]] : [];
+    }
+    const r = this.longRequest;
+    if (kind !== 2 || !r || (d[0] & 0x0f) !== (r.next & 0x0f)) return [];
+    r.data = concat(r.data, d.slice(1));
+    r.next++;
+    if (r.data.length >= r.size) {
+      this.longRequest = null;
+      // Of a long answer only the first frame comes, until it is asked to go on.
+      const frames = this._isoTp(tx, r.data.slice(0, r.size));
+      this.held = frames.slice(1);
+      return frames.slice(0, 1);
+    }
+    // It wants to be asked again after every second frame.
+    return (r.next - 1) % 2 === 0 ? [[this._answerId(tx), bytesOf(0x30, 2, 1, 0, 0, 0, 0, 0)]] : [];
+  }
+
+  _golfHas(tx) {
+    return this.car === "golf" && Boolean(GOLF_UNITS[tx]);
+  }
+
+  _answerId(tx) {
+    return tx + (tx >= 0x7e0 ? 8 : 0x6a);
   }
 
   _isoTp(tx, data) {
@@ -238,7 +340,24 @@ export class SimTransport {
       this.cleared.add(0x7e0);
       return bytesOf(0x44);
     }
-    if (d[0] === 0x09) return d[1] === 2 ? concat(bytesOf(0x49, 2, 1), toAscii("SMULATEDCAR000000")) : negative(d, 0x12);
+    if (d[0] === 0x09) {
+      if (d[1] === 2) return concat(bytesOf(0x49, 2, 1), toAscii("SMULATEDCAR000000"));
+      if (d[1] === 4) return concat(bytesOf(0x49, 4, 1), toAscii("SIMULATED 0001".padEnd(16, "\0")));
+      if (d[1] === 6) return bytesOf(0x49, 6, 1, 0x1a, 0x2b, 0x3c, 0x4d);
+      return negative(d, 0x12);
+    }
+    if (d[0] === 0x02) {
+      if (golf || cleared) return d[1] === 2 ? bytesOf(0x42, 2, 0, 0, 0) : negative(d, 0x12);
+      if (d[1] === 2) return bytesOf(0x42, 2, 0, 0x13, 0x73);
+      const live = this._livePid(bytesOf(0x01, d[1]));
+      return live[0] === 0x7f ? negative(d, 0x12) : concat(bytesOf(0x42, d[1], 0), live.slice(2));
+    }
+    if (d[0] === 0x06) {
+      if (d[1] === 0x00) return bytesOf(0x46, 0x00, 0x80, 0, 0, 0x01);
+      if (d[1] === 0x20) return bytesOf(0x46, 0x20, 0x80, 0, 0, 0);
+      if (d[1] === 0x01) return bytesOf(0x46, 0x01, 0x01, 0x0a, 0x0e, 0xd8, 0, 0, 0x20, 0);
+      return d[1] === 0x21 ? bytesOf(0x46, 0x21, 0x80, 0x20, 0, 0x90, 0, 0, 0, 0x80) : negative(d, 0x12);
+    }
     return golf ? this._golf(0x7e0, d) : negative(d, 0x11);
   }
 
@@ -248,6 +367,9 @@ export class SimTransport {
     const moving = this._speed() > 0;
     const wave = (low, high, period) => this._wave(low, high, period);
     const body = () => {
+      if (pid === 0x01) return this.cleared.has(0x7e0) ? bytesOf(0, 0x07, 0x65, 0x21) : golf ? bytesOf(0x01, 0x07, 0x65, 0) : bytesOf(0x86, 0x07, 0x65, 0x04);
+      if (pid === 0x30) return one(12);
+      if (pid === 0x31) return two(431);
       if (pid === 0x00 || pid === 0x20 || pid === 0x40) {
         const bits = new Uint8Array(4);
         for (const k of [...this.pids, 0x20, 0x40]) if (k > pid && k <= pid + 32) bits[(k - 1 - pid) >> 3] |= 0x80 >> ((k - 1 - pid) % 8);
@@ -262,7 +384,7 @@ export class SimTransport {
         case 0x46:
           return one(43);
         case 0x0c:
-          return two(4 * (moving ? 1300 + this._speed() * 18 : wave(690, 730, 5)));
+          return two(4 * (moving ? 1300 + this._speed() * 18 : this.engine === "off" ? 0 : wave(690, 730, 5)));
         case 0x0d:
           return one(this._speed());
         case 0x0b:
@@ -307,27 +429,93 @@ export class SimTransport {
     if (this._dropped && tx === 0x70c) return null;
     if (this._dropped && (tx === 0x74f || tx === 0x757) && this.elapsed > this.dropFrom + 9000) return null;
     if (d[0] === 0x3e) return bytesOf(0x7e, 0);
+    if (d[0] === 0x10) {
+      if (d[1] !== 0x01 && d[1] !== 0x03) return negative(d, 0x12);
+      // Going into the session it is already in keeps what was unlocked.
+      if (d[1] === 0x01) this.sessions.delete(tx);
+      else if (!this.sessions.has(tx)) this.sessions.set(tx, { open: !this.logins[tx], stamped: false, tries: 0 });
+      return bytesOf(0x50, d[1], 0x00, 0x32, 0x01, 0xf4);
+    }
+    if ([0x27, 0x2e, 0x2f, 0x31].includes(d[0])) return this._golfChange(tx, d);
     if (d[0] === 0x14) {
       this.cleared.add(tx);
       return bytesOf(0x54);
     }
     if (d[0] === 0x19) {
+      if (d[1] === 0x06) return concat(bytesOf(0x59), d.slice(1, 5), bytesOf(0x2f, 0x01, 0x02, 0x03));
       if (d[1] !== 0x02) return negative(d, 0x12);
       const list = this.cleared.has(tx) ? [] : unit.slice(2);
       if (tx === 0x710 && this._dropped) list.push(0xc2120029);
       return concat(bytesOf(0x59, 0x02, 0xff), ...list.map((f) => bytesOf(f >>> 24, f >>> 16, f >>> 8, f)));
     }
     if (d[0] === 0x22) {
-      const data = this._did(tx, u16(d, 1), unit);
-      return data ? concat(bytesOf(0x62, d[1], d[2]), data) : negative(d, 0x31);
+      if (this.oneByOne && d.length > 3) return negative(d, 0x13);
+      const found = [];
+      for (let at = 1; at + 1 < d.length; at += 2) {
+        const data = this._did(tx, u16(d, at), unit);
+        if (data) found.push(d.slice(at, at + 2), data);
+      }
+      return found.length ? concat(bytesOf(0x62), ...found) : negative(d, 0x31);
     }
     return negative(d, 0x11);
   }
 
+  /** Login, writing, outputs and routines: only in the extended session, as on real units. */
+  _golfChange(tx, d) {
+    const s = this.sessions.get(tx);
+    if (!s) return negative(d, 0x7f);
+    if (d[0] === 0x27) {
+      if (d[1] === 0x03) {
+        s.seed = 0x12345678 + s.tries;
+        return s.open ? bytesOf(0x67, 3, 0, 0, 0, 0) : bytesOf(0x67, 3, s.seed >>> 24, s.seed >>> 16, s.seed >>> 8, s.seed);
+      }
+      const key = d.slice(2).reduce((n, b) => n * 256 + b, 0);
+      s.open = Boolean(s.seed) && (this.logins[tx] || []).some((code) => s.seed + code === key);
+      if (!s.open) s.tries++;
+      return s.open ? bytesOf(0x67, 4) : negative(d, 0x35);
+    }
+    if (d[0] === 0x2f) {
+      const did = u16(d, 1);
+      if (!GOLF_OUTPUTS[tx]) return negative(d, 0x11);
+      if (!GOLF_OUTPUTS[tx].includes(did)) return negative(d, 0x31);
+      if (d[3] === 3 && d.length !== 5) return negative(d, 0x13);
+      return concat(bytesOf(0x6f), d.slice(1));
+    }
+    if (d[0] === 0x31) {
+      const id = u16(d, 2);
+      if (!s.open) return negative(d, 0x33);
+      if (!(GOLF_ROUTINES[tx] || []).includes(id)) return negative(d, 0x31);
+      if (d[1] === 0x01) s.routine = { id, until: this.elapsed + 8000 };
+      else if (s.routine?.id !== id) return negative(d, 0x24);
+      else if (d[1] === 0x02) s.routine.until = 0;
+      return bytesOf(0x71, d[1], id >> 8, id, this.elapsed < s.routine.until ? 0x01 : 0x02);
+    }
+    const did = u16(d, 1);
+    if (did === 0xf199) s.stamped = true;
+    if (did === 0xf198 || did === 0xf199) return concat(bytesOf(0x6e), d.slice(1, 3));
+    const old = this._did(tx, did, GOLF_UNITS[tx]);
+    if (!s.open) return negative(d, 0x33);
+    if (!old || !GOLF_DATA[tx]?.[did]) return negative(d, 0x31);
+    if (old.length !== d.length - 3) return negative(d, 0x13);
+    if (!s.stamped) return negative(d, 0x24);
+    if (!this.stubborn) this.written.set(`${tx}:${did}`, d.slice(3));
+    return concat(bytesOf(0x6e), d.slice(1, 3));
+  }
+
   _did(tx, id, [name, part]) {
+    const kept = this.written.get(`${tx}:${id}`);
+    if (kept) return kept;
+    if (GOLF_DATA[tx]?.[id]) return hexToBytes(GOLF_DATA[tx][id]);
+    if (id === 0xf1a5) return bytesOf(0x00, 0x7d, 0x12, 0x34, 0x56, 0x78);
     if (id === 0xf187) return toAscii(`${part} `);
     if (id === 0xf197) return toAscii(name);
     if (id === 0xf189) return toAscii("0123");
+    if (id === 0x0600) return bytesOf(0x01, 0x25, 0x00, 0x32);
+    const list = tx === 0x7e0 ? ENGINE_DIDS : tx === 0x7e1 ? GEARBOX_DIDS : null;
+    if (list) return list[id]?.(this._driving()) || null;
+    if (tx === 0x70f && id === 0x1100) return two(this._wave(20, 900, 9));
+    if (tx === 0x70f && id === 0x1101) return bytesOf(0x37);
+    if (tx === 0x70f && id === 0x1102) return toAscii("SMULATEDCAR000000");
     if (tx === 0x710) {
       if (id === 0x2a07) return two((this._volts() - 4) * 1000);
       if (id === 0x2a09) return concat(bytesOf(0, 0), two(this._wave(500, 9000, 20)));
@@ -434,11 +622,33 @@ export class SimTransport {
       this.cleared.add(address);
       return bytesOf(0x54, 0xff, 0);
     }
+    if (d[0] === 0x31 || d[0] === 0x32) return this._kwpTest(address, d);
     if (d[0] === 0x21 && address === 3 && d[1] === 1) {
       const spin = (period) => Math.trunc(Math.max(0, this._wave(-4, 6, period)));
       return bytesOf(0x61, 1, 7, 100, 0, 7, 100, spin(9), 7, 100, spin(12), 7, 100, spin(15));
     }
     return negative(d, d[0] === 0x21 ? 0x31 : 0x11);
+  }
+
+  /** Output tests, which go on and off step by step, and one basic settings group. */
+  _kwpTest(address, d) {
+    const list = TP_OUTPUTS[address];
+    const answer = (...more) => bytesOf(d[0] + 0x40, ...d.slice(1), ...more);
+    if (d[0] === 0x32) {
+      this.kwpTest = null;
+      return answer();
+    }
+    if (d[2] === 1 && d[3] === 2) {
+      if (!list) return negative(d, 0x12);
+      if (d[1] === 0xb8) this.kwpTest = { steps: 0 };
+      if (!this.kwpTest) return negative(d, 0x22);
+      if (d[1] === 0xb9) this.kwpTest.steps++;
+      const number = list[this.kwpTest.steps >> 1];
+      return d[1] === 0xba ? answer(3, 3, number >> 8, number) : answer();
+    }
+    if (d[2] === 0 && d[3] === 0) return answer();
+    if (d[2] !== 0 || d[3] !== 60) return negative(d, 0x31);
+    return d[1] === 0xba ? answer(0, 9, 50, 127, 6, 100, 122, 0x25, 0, 0) : answer();
   }
 
   // --- K-line -------------------------------------------------------------------------------

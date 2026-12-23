@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { FAULTS, OK, PROBLEM, SILENT } from "../core/carLink.mjs";
 import { answered, codes, diffScans, faultCount, reportText, stamp } from "../core/report.mjs";
 import { faulty } from "../garage.mjs";
-import { Bus, Button, ConfirmClear, LinkPanel, Node, Notice, Panel, Progress, Row, nodeOf, scanLine, shareText, useGarage, useGarageState, useRunning } from "./bits";
+import { Bus, Button, ConfirmClear, LinkPanel, Node, Notice, Opener, Panel, Progress, Row, nodeOf, scanLine, shareText, useGarage, useGarageState, useRunning } from "./bits";
 
 /* Reading the fault codes of the whole car, and the reports that came of it. */
 
@@ -33,10 +33,10 @@ const Module = ({ module: m, onClear }) => {
     <li className="tb-module">
       <Node state={state} />
       <div className="tb-panel">
-        <button type="button" className="tb-module-head" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <Opener className="tb-module-head" open={open} onToggle={() => setOpen(!open)}>
           <strong>{m.name}</strong>
           <span className={`is-${state}`}>{SAYS[m.state] || codes(m.faults.length)}</span>
-        </button>
+        </Opener>
         {open && (
           <div className="tb-module-body">
             {m.faults.length > 0 && (

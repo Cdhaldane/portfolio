@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useId, useRef, useSyncExternalSto
 import { createPortal } from "react-dom";
 import { FAULTS, OK, PROBLEM } from "../core/carLink.mjs";
 import { codes, stamp } from "../core/report.mjs";
+import { JobIcon } from "./cluster";
 
 /* Small shared pieces: the engine's hook, panels, buttons, the bus and its nodes. */
 
@@ -24,16 +25,29 @@ export const Panel = ({ tone, className = "", children }) => (
   <section className={`tb-panel ${tone ? `is-${tone}` : ""} ${className}`}>{children}</section>
 );
 
-/** A panel that leads somewhere. */
-export const LinkPanel = ({ title, text, onClick, ...rest }) => (
+const Chevron = () => (
+  <svg className="tb-chevron" viewBox="0 0 24 24" aria-hidden="true">
+    <path d="M9 5l7 7-7 7" />
+  </svg>
+);
+
+/** A panel that leads somewhere, to a job with its icon. */
+export const LinkPanel = ({ title, text, job, onClick, ...rest }) => (
   <button type="button" className="tb-panel tb-link" onClick={onClick} {...rest}>
+    <JobIcon job={job} />
     <span>
       <strong>{title}</strong>
       <small>{text}</small>
     </span>
-    <svg viewBox="0 0 24 24" aria-hidden="true">
-      <path d="M9 5l7 7-7 7" />
-    </svg>
+    <Chevron />
+  </button>
+);
+
+/** The head of a panel that opens: its arrow turns with it. */
+export const Opener = ({ open, onToggle, className = "", children }) => (
+  <button type="button" className={`tb-opener ${className}`} aria-expanded={open} onClick={onToggle}>
+    {children}
+    <Chevron />
   </button>
 );
 
@@ -73,10 +87,44 @@ export const Fact = ({ label, value, bad = false }) => (
   </div>
 );
 
+export const Steps = ({ children }) => (
+  <ol className="tb-steps">
+    {children.map((s) => (
+      <li key={s}>{s}</li>
+    ))}
+  </ol>
+);
+
+/** What a running job says, with a bar, and optionally a way out. */
+export const Working = ({ text, value = null, onStop }) => (
+  <Panel>
+    <p className="tb-muted" role="status">
+      {text}
+    </p>
+    <Progress value={value} label={text} />
+    {onStop && (
+      <Button kind="danger" onClick={onStop}>
+        Stop
+      </Button>
+    )}
+  </Panel>
+);
+
+/** @param options [value, text] */
+export const Select = ({ label, value, onChange, options }) => (
+  <select className="tb-input" aria-label={label} value={value} onChange={(e) => onChange(e.target.value)}>
+    {options.map(([v, text]) => (
+      <option key={v} value={v}>
+        {text}
+      </option>
+    ))}
+  </select>
+);
+
 export const Verdict = ({ verdict: v }) => {
   const tone = v.good === true ? "good" : v.good === false ? "bad" : "warn";
   return (
-    <Panel tone={tone} className="tb-verdict">
+    <Panel key={v.title} tone={tone} className="tb-verdict">
       <h3>
         <Node state={tone} />
         {v.title}
@@ -192,11 +240,33 @@ export const Sheet = ({ title, onClose, alert = false, children }) => {
   );
 };
 
+/** Asks before something changes the car. */
+export const Confirm = ({ title, go, kind = "main", disabled = false, onGo, onClose, stay = "Cancel", children }) => (
+  <Sheet title={title} onClose={onClose} alert>
+    {children}
+    <Row>
+      <Button data-first onClick={onClose}>
+        {stay}
+      </Button>
+      <Button
+        kind={kind}
+        disabled={disabled}
+        onClick={() => {
+          onClose();
+          onGo();
+        }}
+      >
+        {go}
+      </Button>
+    </Row>
+  </Sheet>
+);
+
 /** Every way to clear codes goes through this. */
 export const ConfirmClear = ({ modules, onClose, onClear }) => {
   const found = [...new Set(modules.flatMap((m) => m.faults.map((f) => f.code)))];
   return (
-    <Sheet title={`Clear ${codes(found.length)}?`} onClose={onClose} alert>
+    <Confirm title={`Clear ${codes(found.length)}?`} stay="Keep them" go="Clear" kind="danger" onGo={onClear} onClose={onClose}>
       <p>
         {modules.map((m) => m.name).join(", ")}: <span className="tb-mono">{found.join(", ")}</span>
       </p>
@@ -204,21 +274,7 @@ export const ConfirmClear = ({ modules, onClose, onClear }) => {
         The scan stays saved, but the car forgets the codes, including clues about when they happened. Real faults come back.
         {modules.some((m) => m.id === "OBD") && " The emission self-tests start over."}
       </p>
-      <Row>
-        <Button data-first onClick={onClose}>
-          Keep them
-        </Button>
-        <Button
-          kind="danger"
-          onClick={() => {
-            onClose();
-            onClear();
-          }}
-        >
-          Clear
-        </Button>
-      </Row>
-    </Sheet>
+    </Confirm>
   );
 };
 

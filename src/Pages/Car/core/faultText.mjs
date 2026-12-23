@@ -1,4 +1,5 @@
 import { knownNote } from "./cars.mjs";
+import { SIMOS_CODES } from "./golfCodes.mjs";
 
 /*
  * Fault code meanings: the bundled table (public/assets/car/dtc.txt), then
@@ -50,10 +51,6 @@ const OWN = {
   C1082: "Right headlight power output stage",
   B1775: "Door entry lights",
   P1373: "Valve lift control, bank 1",
-  P3018: "Exhaust flap valve 1 (N321), short to ground",
-  P3019: "Exhaust flap valve 1 (N321), open circuit",
-  P3022: "Exhaust flap valve 2 (N322), short to ground",
-  P3023: "Exhaust flap valve 2 (N322), open circuit",
 };
 
 /** The last byte of a UDS code: how it failed. */
@@ -177,11 +174,42 @@ export class FaultText {
     }
   }
 
+  /** [text, whether more than one source agrees] or null */
+  _entry(base, car) {
+    const own = OWN[base] || (car.id === "golf" && SIMOS_CODES[base]);
+    return this.table.get((car.id === "cayenne" ? "P" : "V") + base) || this.table.get(`G${base}`) || (own ? [own, true] : null);
+  }
+
+  /**
+   * Codes that start with `query`, or whose text has all of its words.
+   *
+   * @return { found: [{ code, text, note }], total }
+   */
+  search(query, car, limit = 25) {
+    const q = query.trim().toUpperCase();
+    if (q.length < 2) return { found: [], total: 0 };
+    const isCode = /^[PCBU][0-9][0-9A-F]{0,5}$/.test(q);
+    const words = q.split(/\s+/);
+    const brand = car.id === "cayenne" ? "P" : "V";
+    const bases = new Set([...Object.keys(OWN), ...(car.id === "golf" ? Object.keys(SIMOS_CODES) : [])]);
+    for (const key of this.table.keys()) if (key[0] === "G" || key[0] === brand) bases.add(key.slice(1));
+    const hits = [...bases].filter((base) => {
+      if (isCode) return base.startsWith(q.slice(0, 5));
+      const text = this._entry(base, car)[0].toUpperCase();
+      return words.every((w) => text.includes(w));
+    });
+    hits.sort();
+    const found = hits.slice(0, limit).map((base) => {
+      const code = isCode && q.length === 7 ? q : base;
+      return { code, text: this.describe(code, car), note: knownNote(car, code) };
+    });
+    return { found, total: hits.length };
+  }
+
   /** @param code five characters ("P0420") or seven with the failure type ("B116F13") */
   describe(code, car) {
     const base = code.slice(0, 5);
-    const entry =
-      this.table.get((car.id === "cayenne" ? "P" : "V") + base) || this.table.get(`G${base}`) || (OWN[base] ? [OWN[base], true] : null);
+    const entry = this._entry(base, car);
     const type = code.length === 7 ? FAILURE_TYPES[code.slice(5)] : null;
     const text = !entry ? "No description on file" : entry[1] ? entry[0] : `${entry[0]} (from one source)`;
     return type ? `${text}: ${type}` : text;

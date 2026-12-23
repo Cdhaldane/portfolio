@@ -179,6 +179,27 @@ export class Store {
     this._put(`scans.${report.carId}`, this.scans(report.carId).filter((r) => r.at !== report.at));
   }
 
+  /** What modules held before this page changed them, or when everything was saved. Newest first. */
+  backups(carId) {
+    const list = this._get(`backups.${carId}`, []);
+    return Array.isArray(list) ? list.filter((b) => typeof b?.data === "string") : [];
+  }
+  /** Never makes room by dropping an old one: the oldest is often the factory's. */
+  saveBackup(carId, backup) {
+    const list = this.backups(carId);
+    if (list.some((b) => b.unit === backup.unit && b.did === backup.did && b.data === backup.data)) return true;
+    return this._put(`backups.${carId}`, [backup, ...list]);
+  }
+
+  /** Outputs that were found by asking, by unit: [[number, what it did]]. */
+  outputs(carId, unit) {
+    const list = this._get(`outputs.${carId}`, {})?.[unit];
+    return Array.isArray(list) ? list : [];
+  }
+  setOutputs(carId, unit, list) {
+    this._put(`outputs.${carId}`, { ...this._get(`outputs.${carId}`, {}), [unit]: list });
+  }
+
   record(name, simulated, extension = "csv") {
     return new Recording(this.files, `${simulated ? "SIMULATED-" : ""}${name}-${fileStamp()}.${extension}`);
   }

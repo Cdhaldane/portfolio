@@ -3,13 +3,33 @@ import { CARS } from "../core/cars.mjs";
 import { answered, codes, faultCount } from "../core/report.mjs";
 import { hasBluetooth, pickAdapter } from "../link/ble.mjs";
 import { Bus, Button, LinkPanel, Node, Notice, Panel, Progress, Row, nodeOf, scanLine, useGarage, useGarageState, useRunning } from "./bits";
+import { CarShape, Dial } from "./cluster";
 
 /* Which car, the connection, and what is worth doing next. */
 
-const Connection = () => {
-  const garage = useGarage();
+const isLow = (volts) => volts < 11.8;
+
+/** The voltage at the plug. When the car wakes up on this screen, the needle sweeps the dial once. */
+const Voltage = () => {
+  const car = useGarageState("car");
   const conn = useGarageState("conn");
   const volts = useGarageState("volts");
+  const awake = conn.state === "on" && conn.ignition;
+  const [seen, setSeen] = useState({ awake, woke: false });
+  if (seen.awake !== awake) setSeen({ awake, woke: awake });
+  const value = conn.state === "on" ? volts : null;
+  return (
+    <Dial key={car.id} carId={car.id} low={10} high={16} numbered isBad={isLow} value={value} sweep={seen.woke}>
+      <p className={value !== null && isLow(value) ? "is-bad" : ""}>
+        <b>{value === null ? "–" : value.toFixed(1)}</b> <small>V</small>
+      </p>
+    </Dial>
+  );
+};
+
+const Link = () => {
+  const garage = useGarage();
+  const conn = useGarageState("conn");
   const known = useGarageState("known");
   const [problem, setProblem] = useState(null);
   const [unlisted, setUnlisted] = useState(false);
@@ -29,37 +49,27 @@ const Connection = () => {
 
   if (conn.state === "on") {
     return (
-      <Panel tone={conn.ignition ? "good" : "warn"}>
-        <div className="tb-conn">
-          <div>
-            <h2>
-              <Node state={conn.ignition ? "good" : "warn"} />
-              {conn.simulated ? "Simulated car" : conn.label}
-            </h2>
-            <p className="tb-muted">{conn.ignition ? "The engine computer answers" : "No answer from the car. Turn the ignition on."}</p>
-          </div>
-          {volts !== null && (
-            <p className={`tb-volts ${volts < 11.8 ? "is-bad" : ""}`}>
-              {volts.toFixed(1)}
-              <small> V</small>
-            </p>
-          )}
-        </div>
+      <div key="on" className="tb-hero-text">
+        <h2>
+          <Node state={conn.ignition ? "good" : "warn"} />
+          {conn.simulated ? "Simulated car" : conn.label}
+        </h2>
+        <p className="tb-muted">{conn.ignition ? "The engine computer answers" : "No answer from the car. Turn the ignition on."}</p>
         <Button onClick={() => garage.disconnect()}>Disconnect</Button>
-      </Panel>
+      </div>
     );
   }
   if (conn.state === "connecting") {
     return (
-      <Panel>
+      <div key="connecting" className="tb-hero-text">
         <h2>{conn.step}</h2>
         <Progress label={conn.step} />
         <Button onClick={() => garage.disconnect()}>Cancel</Button>
-      </Panel>
+      </div>
     );
   }
   return (
-    <Panel>
+    <div key="off" className="tb-hero-text">
       <h2>{conn.state === "failed" ? "Not connected" : "Connect to the car"}</h2>
       {conn.state === "failed" ? (
         <Notice>{conn.message}</Notice>
@@ -86,6 +96,16 @@ const Connection = () => {
           Not in the list? Show every Bluetooth device
         </Button>
       )}
+    </div>
+  );
+};
+
+const Connection = () => {
+  const { state, ignition } = useGarageState("conn");
+  return (
+    <Panel tone={state !== "on" ? undefined : ignition ? "good" : "warn"} className="tb-hero">
+      <Voltage />
+      <Link />
     </Panel>
   );
 };
@@ -98,6 +118,7 @@ const CarTab = ({ onJob, onTab }) => {
   const car = useGarageState("car");
   const history = useGarageState("history");
   const running = useRunning();
+  const conn = useGarageState("conn");
   const last = history[0];
   const lastFull = history.find((r) => r.modules.length > 5);
   const byId = Object.fromEntries((lastFull?.modules || []).map((m) => [m.id, nodeOf(m)]));
@@ -117,27 +138,28 @@ const CarTab = ({ onJob, onTab }) => {
 
   return (
     <>
-      <div className="tb-cars" role="group" aria-label="Car">
+      <div className={`tb-cars ${conn.state === "on" ? "is-lit" : ""}`} role="group" aria-label="Car">
         {CARS.map((c) => (
           <button key={c.id} type="button" data-car={c.id} aria-pressed={c.id === car.id} disabled={running !== null && c.id !== car.id} onClick={() => garage.choose(c)}>
+            <CarShape id={c.id} />
             <strong>{c.name}</strong>
             <small>{c.detail}</small>
           </button>
         ))}
       </div>
 
+      {car.warning && <Notice tone="bad">{car.warning}</Notice>}
+      <Connection />
+
       <Bus
         units={car.modules.map((m) => ({ id: m.id, state: byId[m.id] || "waiting" }))}
         label={lastFull ? `Last full scan: ${answered(lastFull)} of ${lastFull.modules.length} modules answered, ${faultCount(lastFull)} codes` : `${car.modules.length} modules, not scanned yet`}
       />
 
-      {car.warning && <Notice tone="bad">{car.warning}</Notice>}
-      <Connection />
-
       <h2 className="tb-heading">Next on this car</h2>
       <div className="tb-list">
         {car.tasks.map((t) => (
-          <LinkPanel key={t.job} title={t.title} text={t.why} onClick={() => start(t.job)} />
+          <LinkPanel key={t.job} job={t.job} title={t.title} text={t.why} onClick={() => start(t.job)} />
         ))}
       </div>
 

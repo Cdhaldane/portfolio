@@ -1,7 +1,7 @@
 import { NotReady, Refused } from "./errors.mjs";
 import { PID_BY_KEY } from "./obd.mjs";
 import { checkCancelled, sleep, time } from "./time.mjs";
-import { blockSpeeds, chargeVerdict, thermostatVerdict, trimPhase } from "./verdicts.mjs";
+import { ENGINE_KEYS, blockSpeeds, chargeVerdict, engineVerdict, thermostatVerdict, trimPhase } from "./verdicts.mjs";
 import { duration } from "./watch.mjs";
 
 /* The measuring half of the guided tests. The judging half is verdicts.mjs. */
@@ -104,6 +104,39 @@ export class Bench {
         thermostatVerdict(samples),
       );
       await sleep(1500, this.link.signal);
+    }
+  }
+
+  /** Boost, knock, fuel pressure and misfires on a drive. Runs until stopped. */
+  async engine({ onReadings, onSample }) {
+    const signals = ENGINE_KEYS.map((key) => this.car.signals.find((s) => s.key === key));
+    const samples = [];
+    const start = time.now();
+    const best = { boost: -Infinity, knock: 0 };
+    for (;;) {
+      checkCancelled(this.link.signal);
+      const s = { elapsedMs: time.now() - start };
+      await this.link.readSignals(this.car, signals, (values) => Object.assign(s, values));
+      if (!samples.length && !(s.rpmx >= 400)) {
+        throw new NotReady(s.rpmx == null ? "The engine computer does not report these values." : "Start the engine first.");
+      }
+      samples.push(s);
+      onSample(s);
+      const knock = Math.min(0, ...[s.kn1, s.kn2, s.kn3, s.kn4].filter((v) => v != null));
+      best.boost = Math.max(best.boost, s.boost ?? -Infinity);
+      best.knock = Math.min(best.knock, knock);
+      onReadings(
+        [
+          reading("Engine", show(s.rpmx, "rpm", 0)),
+          reading("Boost, highest", `${show(s.boost, "psi")}, ${Number.isFinite(best.boost) ? best.boost.toFixed(1) : "–"}`),
+          reading("Knock, deepest", `${show(knock, "°")}, ${best.knock.toFixed(1)}`, best.knock <= -5),
+          reading("Rail pressure", show(s.railx, "bar", 0)),
+          reading("Oil", show(s.oilt, "°C", 0), s.oilt >= 135),
+          reading("Time", duration(s.elapsedMs)),
+        ],
+        engineVerdict(samples),
+      );
+      await sleep(20, this.link.signal);
     }
   }
 

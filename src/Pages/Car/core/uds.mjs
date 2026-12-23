@@ -1,5 +1,6 @@
 import { ascii, bytesOf, hex2, u16 } from "./bytes.mjs";
 import { Refused } from "./errors.mjs";
+import { CLEAR } from "./guard.mjs";
 
 /** "B116F13": letter and digits from the first two bytes, failure type from the third. */
 export const udsCode = (code) =>
@@ -30,7 +31,7 @@ export function parseUdsFaults(reply) {
   return out;
 }
 
-/** UDS on ISO-TP to one control unit, in the default session only. */
+/** UDS on ISO-TP to one control unit, in the default session. What changes a unit is in change.mjs. */
 export class UdsClient {
   constructor(elm, tx, rx) {
     this.elm = elm;
@@ -38,8 +39,8 @@ export class UdsClient {
     this.rx = rx;
   }
 
-  async _ask(payload, wait = 200, clear = false) {
-    const r = await this.elm.isoTp(this.tx, this.rx, bytesOf(...payload), wait, clear);
+  async _ask(payload, wait = 200, permit = null) {
+    const r = await this.elm.isoTp(this.tx, this.rx, bytesOf(...payload), wait, permit);
     if (r[0] === 0x7f) throw new Refused(r[2]);
     return r;
   }
@@ -67,7 +68,12 @@ export class UdsClient {
     return parseUdsFaults(reply);
   }
 
+  /** What the unit kept about one fault. VW's layout is not public, so this stays raw. */
+  extended(code) {
+    return this._ask([0x19, 0x06, code >> 16, code >> 8, code, 0xff]);
+  }
+
   async clear() {
-    await this._ask([0x14, 0xff, 0xff, 0xff], 1000, true);
+    await this._ask([0x14, 0xff, 0xff, 0xff], 1000, CLEAR);
   }
 }
