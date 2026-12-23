@@ -16,7 +16,7 @@ import {
   WebGLRenderer,
 } from "three";
 import { locate } from "../core/world.mjs";
-import { buildGraticule, buildLand, buildLines, buildSea, buildWalls, sliceLand } from "../core/mesh.mjs";
+import { buildGraticule, buildLand, buildLines, buildSea, buildWalls, shareLinePoints, sliceLand } from "../core/mesh.mjs";
 import {
   FOV,
   TAN_HALF_FOV,
@@ -219,7 +219,11 @@ export function createGlobe(canvas, { world, reducedMotion = false, onPick, onHo
     m.uniforms.uBase.value = base;
     return m;
   };
-  add(new LineSegments(geometry(buildGraticule()), lineMaterial(COLOUR.graticule, 0.11, LAYER.graticule)), 1);
+  const lineGeometry = (flat) => {
+    const { positions, indices } = shareLinePoints(flat);
+    return geometry(positions, indices);
+  };
+  add(new LineSegments(lineGeometry(buildGraticule()), lineMaterial(COLOUR.graticule, 0.11, LAYER.graticule)), 1);
 
   const land = buildLand(world);
   const landGeometry = geometry(land.positions, land.indices);
@@ -228,8 +232,8 @@ export function createGlobe(canvas, { world, reducedMotion = false, onPick, onHo
   const landMaterial = material(shaders.land, {}, { polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
   add(new Mesh(landGeometry, landMaterial), 2);
 
-  add(new LineSegments(geometry(buildLines(world.coasts)), lineMaterial(COLOUR.coast, 0.38, LAYER.line)), 4);
-  add(new LineSegments(geometry(buildLines(world.borders)), lineMaterial(COLOUR.border, 0.58, LAYER.line)), 4);
+  add(new LineSegments(lineGeometry(buildLines(world.coasts)), lineMaterial(COLOUR.coast, 0.38, LAYER.line)), 4);
+  add(new LineSegments(lineGeometry(buildLines(world.borders)), lineMaterial(COLOUR.border, 0.58, LAYER.line)), 4);
 
   /* --- tap rings on the countries too small to hit --- */
   const micro = world.quiz.filter((p) => p.micro);
@@ -530,14 +534,13 @@ export function createGlobe(canvas, { world, reducedMotion = false, onPick, onHo
   }
 
   const screen = new Vector3();
-  /** Client-space pixel of a [lon, lat] (radians) at height h, and whether it faces the camera. */
-  function screenOf(lon, lat, h = 0) {
+  /** Pixel of a [lon, lat] (radians) at height h within the canvas's `rect`, and whether it faces the camera. */
+  function screenOf(lon, lat, h, rect) {
     placeAt(lon, lat, h, view, point);
     // On the globe a point is in view while the camera is above its horizon: p . camera > 1.
     const over = point[0] * camera.position.x + point[1] * camera.position.y + point[2] * camera.position.z;
     const front = view.flat > 0.5 || over > 1;
     screen.set(point[0], point[1], point[2]).project(camera);
-    const rect = canvas.getBoundingClientRect();
     return {
       x: rect.left + ((screen.x + 1) / 2) * rect.width,
       y: rect.top + ((1 - screen.y) / 2) * rect.height,
@@ -547,10 +550,11 @@ export function createGlobe(canvas, { world, reducedMotion = false, onPick, onHo
 
   /** What is under a client point: a tap ring within `reach` px first, then whoever's land it is. */
   function pick(clientX, clientY, reach) {
+    const rect = canvas.getBoundingClientRect();
     let best = null;
     let bestDist = reach;
     for (const p of micro) {
-      const s = screenOf(p.at[0] * RAD, p.at[1] * RAD);
+      const s = screenOf(p.at[0] * RAD, p.at[1] * RAD, 0, rect);
       if (!s.front) continue;
       const d = Math.hypot(s.x - clientX, s.y - clientY);
       if (d < bestDist) {
@@ -738,12 +742,14 @@ export function createGlobe(canvas, { world, reducedMotion = false, onPick, onHo
   /* --- labels: DOM elements pinned to places --- */
   const labels = new Map(); // element → { lon, lat, h } in radians
   function placeLabels() {
+    if (!labels.size) return;
     const liftScale = liftScaleNow();
+    // Labels are placed from the canvas's own corner, so no layout read is needed here.
+    const box = { left: 0, top: 0, width: W, height: H };
     for (const [el, at] of labels) {
-      const s = screenOf(at.lon, at.lat, at.h * liftScale);
-      const rect = canvas.getBoundingClientRect();
-      el.style.setProperty("--x", (s.x - rect.left).toFixed(1));
-      el.style.setProperty("--y", (s.y - rect.top).toFixed(1));
+      const s = screenOf(at.lon, at.lat, at.h * liftScale, box);
+      el.style.setProperty("--x", s.x.toFixed(1));
+      el.style.setProperty("--y", s.y.toFixed(1));
       el.toggleAttribute("data-away", !s.front);
     }
   }
@@ -856,6 +862,12 @@ export function createGlobe(canvas, { world, reducedMotion = false, onPick, onHo
     if (visible) wake();
   };
   document.addEventListener("visibilitychange", onVisibility);
+
+  // Build every shader now, behind the loader. The highlight, pin and confetti
+  // are first drawn when an answer lands, which is the worst moment to stall.
+  if (world.quiz.length) fillFor(world.quiz[0].key);
+  syncCamera();
+  renderer.compile(scene, camera);
 
   wake();
 

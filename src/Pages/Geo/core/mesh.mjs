@@ -191,6 +191,36 @@ export function buildLines(segments, maxDeg = MAX_EDGE_DEG) {
   return Float32Array.from(out);
 }
 
+/** Two points closer than this (radians, about 6 m) are the same point of a line. */
+const SAME_POINT = 1e-6;
+
+/**
+ * Segment pairs as an indexed line list: a segment that starts where the last
+ * one ended shares that point instead of repeating it. Coasts and borders are
+ * long chains, so this halves the vertices the phone's GPU has to place.
+ */
+export function shareLinePoints(flat) {
+  const positions = new Float32Array(flat.length);
+  const indices = new Uint32Array(flat.length / 3);
+  let count = 0;
+  for (let i = 0; i < indices.length; i++) {
+    const at = i * 3;
+    const prev = (count - 1) * 3;
+    const chained =
+      i % 2 === 0 &&
+      count > 0 &&
+      Math.abs(positions[prev] - flat[at]) < SAME_POINT &&
+      Math.abs(positions[prev + 1] - flat[at + 1]) < SAME_POINT &&
+      positions[prev + 2] === flat[at + 2];
+    if (!chained) {
+      positions.set(flat.subarray(at, at + 3), count * 3);
+      count++;
+    }
+    indices[i] = count - 1;
+  }
+  return { positions: positions.slice(0, count * 3), indices };
+}
+
 /** Meridians and parallels every `step` degrees, as line vertices. */
 export function buildGraticule(step = 15, detail = 3) {
   const segs = [];

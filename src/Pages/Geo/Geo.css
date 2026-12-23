@@ -1550,6 +1550,44 @@
   }
 }
 
+/* ----------------------------------------------------- phones, tablets -- */
+/* The globe redraws every frame, so anything that blurs what is behind it is
+   blurred again every frame, and iOS cannot keep up. On touch screens the glass
+   is a more solid tint, and the aurora is soft gradients that hold still. */
+
+@media (hover: none) and (pointer: coarse) {
+  .geo {
+    --g-glass: rgba(11, 18, 38, 0.88);
+  }
+  .geo-aurora {
+    filter: none;
+    animation: none;
+    transform: scale(1.3); /* the reach the blur used to give it */
+  }
+  .geo-aurora.is-blue {
+    background: radial-gradient(closest-side, var(--g-blue) 30%, rgba(47, 107, 255, 0.5) 65%, rgba(47, 107, 255, 0));
+  }
+  .geo-aurora.is-sage {
+    background: radial-gradient(closest-side, var(--g-sage) 30%, rgba(111, 154, 94, 0.5) 65%, rgba(111, 154, 94, 0));
+  }
+  .geo-aurora.is-coral {
+    background: radial-gradient(closest-side, var(--g-coral) 30%, rgba(255, 93, 59, 0.5) 65%, rgba(255, 93, 59, 0));
+  }
+  .geo .geo-round-btn,
+  .geo-card,
+  .geo-recap,
+  .geo-dock,
+  .geo-failed,
+  .geo .geo-door-veil {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+  /* A layer per letter, kept for good, is a lot to composite over a moving canvas. */
+  .geo-kinetic-letter {
+    will-change: auto;
+  }
+}
+
 /* ------------------------------------------------------ reduced motion -- */
 
 @media (prefers-reduced-motion: reduce) {

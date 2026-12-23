@@ -1,7 +1,7 @@
 // node --test "src/Pages/Geo/**/*.test.mjs"  (npm run test:geo)
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildGraticule, buildLand, buildLines, buildSea, buildWalls, densifyRing, sliceLand, triangulate } from "./mesh.mjs";
+import { buildGraticule, buildLand, buildLines, buildSea, buildWalls, densifyRing, shareLinePoints, sliceLand, triangulate } from "./mesh.mjs";
 import { named, world } from "./atlas.test-util.mjs";
 
 const land = buildLand(world);
@@ -132,6 +132,19 @@ test("walls run round every ring, bottom to top", () => {
   assert.equal(walls.indices.length, points * 6);
   assert.ok(walls.indices.every((i) => i < points * 2));
   for (let v = 0; v < points * 2; v++) assert.equal(walls.positions[v * 3 + 2], v % 2);
+});
+
+test("sharing line points draws the same lines from about half the vertices", () => {
+  for (const flat of [buildLines(world.coasts), buildLines(world.borders), buildGraticule()]) {
+    const { positions, indices } = shareLinePoints(flat);
+    assert.equal(indices.length, flat.length / 3);
+    assert.ok(positions.length < flat.length * 0.6, `${positions.length} of ${flat.length}`);
+    let worst = 0;
+    for (let i = 0; i < indices.length; i++) {
+      for (let c = 0; c < 3; c++) worst = Math.max(worst, Math.abs(positions[indices[i] * 3 + c] - flat[i * 3 + c]));
+    }
+    assert.ok(worst < 1e-6, `moved by ${worst}`);
+  }
 });
 
 test("lines, graticule and sea are finite and fine-grained", () => {
