@@ -11,9 +11,10 @@ import "./BudgetGate.css";
  * (api/_lib/app-auth.js). Every /api/budget/* call checks the session cookie
  * again on the server; this only decides what to draw.
  *
- * There is no sign-up. People are added by hand (scripts/app-users.js) and
+ * There is no sign-up. The admin invites people (the Admin tab), and they
  * choose their own password with a code sent to their email, which is also how
- * a forgotten one is replaced.
+ * a forgotten one is replaced. The link in an invitation ends in #invite: it
+ * opens this form ready for the code, and carries nothing about the person.
  *
  * It also carries Budgetter's home-screen identity, so installing from here
  * (signed in or not) gives an app that opens straight to /budgetter.
@@ -51,7 +52,8 @@ const Field = ({ label, hint, ...input }) => (
 /** Sign in, or choose a password with an emailed code. */
 export const SignInForm = ({ onSignedIn, request = sessionFetch }) => {
   // "in" (email + password) → "email" (ask for a code) → "code" (use it)
-  const [step, setStep] = useState("in");
+  const [step, setStep] = useState(() => (window.location.hash === "#invite" ? "code" : "in"));
+  const [codeSent, setCodeSent] = useState(false); // from here, so the address is known
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [code, setCode] = useState("");
@@ -82,7 +84,10 @@ export const SignInForm = ({ onSignedIn, request = sessionFetch }) => {
       if (data) onSignedIn(data.user);
     } else if (step === "email") {
       const data = await send("/api/budget/password", { action: "code", email });
-      if (data) go("code");
+      if (data) {
+        setCodeSent(true);
+        go("code");
+      }
     } else {
       const data = await send("/api/budget/password", { action: "set", email, code, password });
       if (data) onSignedIn(data.user);
@@ -94,13 +99,16 @@ export const SignInForm = ({ onSignedIn, request = sessionFetch }) => {
       {step === "email" && (
         <p>We'll email you a code to choose your password with.</p>
       )}
-      {step === "code" && (
-        <p>
-          If <strong>{email}</strong> has an account, a code is on its way. It works for 30 minutes.
-        </p>
-      )}
+      {step === "code" &&
+        (codeSent ? (
+          <p>
+            If <strong>{email}</strong> has an account, a code is on its way. It works for 30 minutes.
+          </p>
+        ) : (
+          <p>Welcome. Fill in the code from your invitation and choose a password.</p>
+        ))}
 
-      {step !== "code" && (
+      {!(step === "code" && codeSent) && (
         <Field
           label="Email"
           type="email"
@@ -157,7 +165,7 @@ export const SignInForm = ({ onSignedIn, request = sessionFetch }) => {
           {
             in: "First time here, or forgot your password?",
             email: "Back to sign in",
-            code: "Send another code",
+            code: codeSent ? "Send another code" : "The code doesn't work? Get a new one",
           }[step]
         }
       </button>

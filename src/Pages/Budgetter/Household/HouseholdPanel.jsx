@@ -1,472 +1,247 @@
-import { useMemo, useState } from "react";
-import { useApi } from "../session";
-import { fmtMoney } from "../format";
+import { useState } from "react";
+import { failureText, useApi } from "../session";
 import { activeMembers, memberLabel, memberInitials } from "../members";
+import ConfirmButton from "../ConfirmButton";
 import Dropdown from "../Dropdown";
 import "./HouseholdPanel.css";
 
 /*
- * Household tab — who shares this ledger.
+ * Household tab: who shares this money, and whose account is whose.
  *
- * The data comes from Budgetter (one /api/budget/household fetch, shared with
- * the Transactions list so both agree on names); this panel owns the
- * mutations and calls onReload() after each one.
+ * The data comes from Budgetter, which needs the members everywhere; this
+ * panel makes the changes and calls onReload() after each.
  *
- * Joining is code-based on purpose: the owner mints a code, reads it out, and
- * the other person types it in. The code is only half the gate: they also need
- * a Budgetter sign-in, which is added by hand (scripts/app-users.js).
+ * Joining takes a code on purpose: the owner makes one and passes it on, the
+ * other person types it in. They need a Budgetter sign-in too, which only the
+ * admin can give (the Admin tab, which can also put somebody new straight into
+ * the household).
  */
-const HouseholdPanel = ({ data, loading, error, onReload, onMutate }) => {
+
+/** A name with a Rename button that turns into a field. */
+const NameField = ({ label, start, maxLength, busy, onSave, onCancel }) => {
+  const [value, setValue] = useState(start);
+  return (
+    <form
+      className="hh-line"
+      onSubmit={(e) => {
+        e.preventDefault();
+        onSave(value.trim());
+      }}
+    >
+      <input
+        className="bud-input"
+        autoFocus
+        required
+        aria-label={label}
+        maxLength={maxLength}
+        value={value}
+        onChange={(e) => setValue(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") onCancel();
+        }}
+      />
+      <button type="submit" className="bud-btn bud-btn--main" disabled={busy}>
+        Save
+      </button>
+      <button type="button" className="bud-btn" onClick={onCancel}>
+        Cancel
+      </button>
+    </form>
+  );
+};
+
+const HouseholdPanel = ({ data, loading, error, isAdmin, onOpenAdmin, onReload, onMutate }) => {
   const api = useApi();
   const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState("");
-  const [failure, setFailure] = useState("");
-
-  const [renaming, setRenaming] = useState(false);
-  const [nameDraft, setNameDraft] = useState("");
-  const [nameTarget, setNameTarget] = useState(null); // member being renamed
-  const [memberNameDraft, setMemberNameDraft] = useState("");
-
+  const [message, setMessage] = useState(null); // { text, bad }
+  const [naming, setNaming] = useState(null); // "household" or a member's id
   const [inviteLabel, setInviteLabel] = useState("");
-  const [freshCode, setFreshCode] = useState(null);
+  const [code, setCode] = useState(null); // shown once, never again
   const [copied, setCopied] = useState(false);
-
   const [joinCode, setJoinCode] = useState("");
 
-  const youId = data?.you?.userId;
-  // Memoized so the derived lists below don't see a fresh array every render.
-  const members = useMemo(() => data?.members || [], [data]);
-  const active = useMemo(() => activeMembers(members), [members]);
-  const departed = useMemo(() => members.filter((m) => m.removedAt), [members]);
-  const isOwner = Boolean(data?.household?.isOwner);
-  const shared = active.length > 1;
-  // Only somebody alone in their own household can join another one; the API
-  // enforces the same rule (plus "and it must be empty").
-  const canJoin = isOwner && active.length === 1;
-
-  const call = async (options, { onOk } = {}) => {
+  /** One change, then everything again. Answers with the reply, or null. */
+  const change = async (method, { body, query = "", path = "/api/budget/household", said } = {}) => {
     setBusy(true);
-    setFailure("");
-    setNotice("");
-    const { res, data: body } = await api("/api/budget/household", options);
+    setMessage(null);
+    const reply = await api(path + query, { method, ...(body ? { body: JSON.stringify(body) } : {}) });
     setBusy(false);
-    if (!res.ok || !body?.ok) {
-      setFailure(
-        res.status === 0
-          ? "Couldn't reach the API — check your connection and try again."
-          : body?.error || "That didn't work. Try again."
-      );
+    if (!reply.res.ok || !reply.data?.ok) {
+      setMessage({ bad: true, text: failureText(reply) });
       return null;
     }
-    onOk?.(body);
+    if (said) setMessage({ text: said });
     onReload?.();
-    return body;
+    return reply.data;
   };
 
-  const saveHouseholdName = async () => {
-    const name = nameDraft.trim();
-    if (!name) return;
-    const ok = await call(
-      { method: "PATCH", body: JSON.stringify({ name }) },
-      { onOk: () => setNotice("Household renamed.") }
-    );
-    if (ok) setRenaming(false);
-  };
-
-  const saveMemberName = async (userId) => {
-    const displayName = memberNameDraft.trim();
-    const ok = await call(
-      {
-        method: "PATCH",
-        body: JSON.stringify({ memberUserId: userId, displayName: displayName || null }),
-      },
-      { onOk: () => setNotice("Name updated.") }
-    );
-    if (ok) setNameTarget(null);
-  };
-
-  const createInvite = async () => {
-    setFreshCode(null);
-    setCopied(false);
-    await call(
-      {
-        method: "POST",
-        body: JSON.stringify({ action: "invite", label: inviteLabel.trim() || undefined }),
-      },
-      {
-        onOk: (body) => {
-          setFreshCode({ code: body.code, expiresAt: body.invite?.expires_at });
-          setInviteLabel("");
-        },
-      }
-    );
-  };
-
-  const removeMember = async (userId, label) => {
-    if (!window.confirm(`Remove ${label} from this household? They'll lose access immediately.`)) {
-      return;
-    }
-    setBusy(true);
-    setFailure("");
-    const { res, data: body } = await api(`/api/budget/household?memberUserId=${encodeURIComponent(userId)}`,
-      { method: "DELETE" }
-    );
-    setBusy(false);
-    if (!res.ok || !body?.ok) {
-      setFailure(body?.error || "Couldn't remove that person.");
-      return;
-    }
-    setNotice(`${label} no longer has access.`);
-    onReload?.();
-  };
-
-  const revoke = async (id) => {
-    setBusy(true);
-    setFailure("");
-    const { res, data: body } = await api(`/api/budget/household?inviteId=${encodeURIComponent(id)}`,
-      { method: "DELETE" }
-    );
-    setBusy(false);
-    if (!res.ok || !body?.ok) {
-      setFailure(body?.error || "Couldn't revoke that invite.");
-      return;
-    }
-    setNotice("Invite revoked.");
-    onReload?.();
-  };
-
-  const join = async (e) => {
-    e.preventDefault();
-    const body = await call(
-      { method: "POST", body: JSON.stringify({ action: "join", code: joinCode }) },
-      { onOk: (b) => setNotice(`You're in — welcome to ${b.household?.name || "the household"}.`) }
-    );
-    if (body) {
-      setJoinCode("");
-      // Everything on screen belongs to a different ledger now.
-      onMutate?.();
-    }
-  };
-
-  const assignAccount = async (accountId, whose) => {
-    setBusy(true);
-    setFailure("");
-    const { res, data: body } = await api("/api/budget/accounts", {
-      method: "PATCH",
-      body: JSON.stringify({
-        id: accountId,
-        ...(whose === "joint" ? { shared: true } : { shared: false, memberUserId: whose }),
-      }),
-    });
-    setBusy(false);
-    if (!res.ok || !body?.ok) {
-      setFailure(body?.error || "Couldn't change that account.");
-      return;
-    }
-    onReload?.();
-    onMutate?.();
-  };
-
-  const copyCode = async () => {
-    if (!freshCode?.code) return;
-    try {
-      await navigator.clipboard.writeText(freshCode.code);
-      setCopied(true);
-    } catch {
-      // Clipboard blocked (insecure context, permissions) — the code is
-      // on screen to read out, so this is a nicety, not a failure path.
-      setFailure("Couldn't copy automatically — select the code and copy it.");
-    }
-  };
-
-  const spendLookup = useMemo(() => {
-    const map = new Map();
-    for (const row of data?.spendByMember || []) map.set(row.userId, row);
-    return map;
-  }, [data]);
-
-  if (loading && !data) {
-    return <p className="hh-hint">Loading household…</p>;
-  }
-  if (error && !data) {
-    return (
-      <div className="hh-empty">
+  if (!data) {
+    return loading ? (
+      <p className="bud-empty">Loading…</p>
+    ) : (
+      <div className="bud-empty">
         <p>{error}</p>
-        <button type="button" className="hh-btn" onClick={onReload}>
-          Retry
+        <button type="button" className="bud-btn" onClick={onReload}>
+          Try again
         </button>
       </div>
     );
   }
-  if (data && data.configured === false) {
-    return (
-      <div className="hh-empty">
-        <p>The database isn't configured yet — no household to show.</p>
-      </div>
-    );
-  }
+
+  const { household, members = [], invites = [], accounts = [] } = data;
+  const youId = data.you?.userId;
+  const active = activeMembers(members);
+  const departed = members.filter((m) => m.removedAt);
+  const isOwner = Boolean(household?.isOwner);
+  const alone = active.length === 1;
+
+  const makeCode = async (e) => {
+    e.preventDefault();
+    setCopied(false);
+    const reply = await change("POST", { body: { action: "invite", label: inviteLabel.trim() || undefined } });
+    if (reply) {
+      setCode(reply.code);
+      setInviteLabel("");
+    }
+  };
+  const copyCode = async () => {
+    try {
+      await navigator.clipboard.writeText(code);
+      setCopied(true);
+    } catch {
+      setMessage({ bad: true, text: "Couldn't copy it. Select the code and copy it yourself." });
+    }
+  };
+  const join = async (e) => {
+    e.preventDefault();
+    const reply = await change("POST", { body: { action: "join", code: joinCode } });
+    if (reply) {
+      setMessage({ text: `You're in. Welcome to ${reply.household?.name || "the household"}.` });
+      setJoinCode("");
+      onMutate?.(); // everything on screen belongs to another household now
+    }
+  };
+  const assign = async (id, whose) => {
+    const body = { id, ...(whose === "joint" ? { shared: true } : { shared: false, memberUserId: whose }) };
+    if (await change("PATCH", { path: "/api/budget/accounts", body })) onMutate?.();
+  };
 
   return (
-    <div className="hh">
-      <div className="hh-head">
-        <div>
-          <p className="hh-kicker">Household</p>
-          {renaming ? (
-            <div className="hh-rename">
-              <input
-                autoFocus
-                value={nameDraft}
-                maxLength={60}
-                onChange={(e) => setNameDraft(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") saveHouseholdName();
-                  if (e.key === "Escape") setRenaming(false);
-                }}
-                aria-label="Household name"
-              />
-              <button type="button" className="hh-btn" disabled={busy} onClick={saveHouseholdName}>
-                Save
-              </button>
-              <button type="button" className="hh-btn hh-btn--quiet" onClick={() => setRenaming(false)}>
-                Cancel
-              </button>
-            </div>
-          ) : (
-            <h2 className="hh-h">
-              {data?.household?.name || "My household"}
-              <button
-                type="button"
-                className="hh-inline"
-                onClick={() => {
-                  setNameDraft(data?.household?.name || "");
-                  setRenaming(true);
-                }}
-              >
-                rename
-              </button>
-            </h2>
-          )}
-          <p className="hh-sub">
-            {shared
-              ? `${active.length} people see and edit the same numbers.`
-              : "Invite someone and you both see the same numbers."}
-          </p>
-        </div>
-        <span className={`hh-role ${isOwner ? "hh-role--owner" : ""}`}>
-          {isOwner ? "Owner" : "Member"}
-        </span>
+    <div className="bud-panel">
+      <div>
+        {naming === "household" ? (
+          <NameField
+            label="Household name"
+            start={household?.name || ""}
+            maxLength={60}
+            busy={busy}
+            onCancel={() => setNaming(null)}
+            onSave={async (name) => {
+              if (await change("PATCH", { body: { name } })) setNaming(null);
+            }}
+          />
+        ) : (
+          <h2 className="hh-title">
+            {household?.name || "My household"}
+            <button type="button" className="bud-link" onClick={() => setNaming("household")}>
+              Rename
+            </button>
+          </h2>
+        )}
+        <p className="bud-sub">
+          {alone ? "Only you see this money." : `${active.length} people see and change the same numbers.`}
+        </p>
       </div>
 
-      {notice && <p className="hh-notice">{notice}</p>}
-      {failure && <p className="hh-error">{failure}</p>}
+      {message && (
+        <p className={message.bad ? "bud-error" : "bud-done"} role={message.bad ? "alert" : "status"}>
+          {message.text}
+        </p>
+      )}
 
-      <section className="hh-card">
-        <h3 className="hh-h3">People</h3>
-        <ul className="hh-people">
+      <section className="bud-card">
+        <h2 className="bud-h2">People</h2>
+        <ul className="hh-list">
           {active.map((member) => {
             const label = memberLabel(member, youId);
-            const spend = spendLookup.get(member.userId);
             return (
-              <li className="hh-person" key={member.userId}>
-                <span className="hh-avatar" aria-hidden="true">
+              <li key={member.userId}>
+                <span className="bud-avatar" aria-hidden="true">
                   {memberInitials(label)}
                 </span>
-                <span className="hh-person-main">
-                  {nameTarget === member.userId ? (
-                    <span className="hh-rename">
-                      <input
-                        autoFocus
-                        value={memberNameDraft}
-                        maxLength={40}
-                        placeholder="e.g. Sarah"
-                        onChange={(e) => setMemberNameDraft(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter") saveMemberName(member.userId);
-                          if (e.key === "Escape") setNameTarget(null);
-                        }}
-                        aria-label="Display name"
-                      />
-                      <button
-                        type="button"
-                        className="hh-btn"
-                        disabled={busy}
-                        onClick={() => saveMemberName(member.userId)}
-                      >
-                        Save
-                      </button>
-                      <button
-                        type="button"
-                        className="hh-btn hh-btn--quiet"
-                        onClick={() => setNameTarget(null)}
-                      >
-                        Cancel
-                      </button>
-                    </span>
-                  ) : (
-                    <>
-                      <span className="hh-person-name">
+                {naming === member.userId ? (
+                  <NameField
+                    label="Name"
+                    start={member.displayName || ""}
+                    maxLength={40}
+                    busy={busy}
+                    onCancel={() => setNaming(null)}
+                    onSave={async (displayName) => {
+                      if (await change("PATCH", { body: { memberUserId: member.userId, displayName } })) setNaming(null);
+                    }}
+                  />
+                ) : (
+                  <>
+                    <span className="hh-who">
+                      <strong>
                         {label}
-                        {member.isYou && <span className="hh-you">you</span>}
-                        {member.role === "owner" && <span className="hh-tag">owner</span>}
-                      </span>
-                      <span className="hh-person-meta">
-                        {spend
-                          ? `${fmtMoney(spend.latestCents)} spent in ${
-                              data?.latestMonth || "the latest month"
-                            }`
-                          : "no spending recorded yet"}
-                      </span>
-                    </>
-                  )}
-                </span>
-                <span className="hh-person-actions">
-                  {(member.isYou || isOwner) && nameTarget !== member.userId && (
-                    <button
-                      type="button"
-                      className="hh-btn hh-btn--quiet"
-                      onClick={() => {
-                        setMemberNameDraft(member.displayName || "");
-                        setNameTarget(member.userId);
-                      }}
-                    >
-                      {member.displayName ? "Rename" : "Name"}
-                    </button>
-                  )}
-                  {isOwner && !member.isYou && member.role !== "owner" && (
-                    <button
-                      type="button"
-                      className="hh-btn hh-btn--danger"
-                      disabled={busy}
-                      onClick={() => removeMember(member.userId, label)}
-                    >
-                      Remove
-                    </button>
-                  )}
-                </span>
+                        {member.isYou && label !== "You" && " (you)"}
+                      </strong>
+                      {member.role === "owner" && <span>Owner</span>}
+                    </span>
+                    <span className="bud-actions">
+                      {(member.isYou || isOwner) && (
+                        <button type="button" className="bud-btn" onClick={() => setNaming(member.userId)}>
+                          Rename
+                        </button>
+                      )}
+                      {isOwner && !member.isYou && member.role !== "owner" && (
+                        <ConfirmButton
+                          question={`Take ${label} out of this household? They stop seeing it right away. What they added stays.`}
+                          yes="Take out"
+                          disabled={busy}
+                          onConfirm={() =>
+                            change("DELETE", {
+                              query: `?memberUserId=${encodeURIComponent(member.userId)}`,
+                              said: `${label} is out of the household.`,
+                            })
+                          }
+                        >
+                          Take out
+                        </ConfirmButton>
+                      )}
+                    </span>
+                  </>
+                )}
               </li>
             );
           })}
         </ul>
-
         {departed.length > 0 && (
-          <p className="hh-hint">
-            Previously here: {departed.map((m) => memberLabel(m, youId)).join(", ")}. Their
-            imports and edits stay in the ledger, still credited to them.
+          <p className="bud-sub">
+            Used to be here: {departed.map((m) => memberLabel(m, youId)).join(", ")}. What they added is still counted.
           </p>
         )}
       </section>
 
-      {isOwner && (
-        <section className="hh-card">
-          <h3 className="hh-h3">Invite someone</h3>
-          <p className="hh-sub">
-            They need a Budgetter sign-in first. Then this code puts them in your household.
-          </p>
-
-          {freshCode ? (
-            <div className="hh-code" role="status">
-              <span className="hh-code-label">Read this out — it won't be shown again</span>
-              <strong className="hh-code-value">{freshCode.code}</strong>
-              <span className="hh-code-actions">
-                <button type="button" className="hh-btn" onClick={copyCode}>
-                  {copied ? "Copied" : "Copy"}
-                </button>
-                <button
-                  type="button"
-                  className="hh-btn hh-btn--quiet"
-                  onClick={() => setFreshCode(null)}
-                >
-                  Done
-                </button>
-              </span>
-              <span className="hh-code-meta">
-                Single use, expires in 7 days. Only its hash is stored, so it can't be looked up
-                later — revoke and issue a new one if it goes astray.
-              </span>
-            </div>
-          ) : (
-            <div className="hh-inviteform">
-              <input
-                value={inviteLabel}
-                maxLength={60}
-                placeholder="Who's it for? (optional)"
-                onChange={(e) => setInviteLabel(e.target.value)}
-                aria-label="Invite label"
-              />
-              <button type="button" className="hh-btn hh-btn--primary" disabled={busy} onClick={createInvite}>
-                Create invite code
-              </button>
-            </div>
-          )}
-
-          {(data?.invites || []).length > 0 && (
-            <ul className="hh-invites">
-              {data.invites.map((invite) => (
-                <li key={invite.id}>
-                  <span className="hh-invite-label">{invite.label || "Unlabelled invite"}</span>
-                  <span className="hh-invite-meta">
-                    expires {new Date(invite.expires_at).toLocaleDateString()}
-                  </span>
-                  <button
-                    type="button"
-                    className="hh-btn hh-btn--quiet"
-                    disabled={busy}
-                    onClick={() => revoke(invite.id)}
-                  >
-                    Revoke
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
-      )}
-
-      {canJoin && (
-        <section className="hh-card">
-          <h3 className="hh-h3">Got an invite code?</h3>
-          <p className="hh-sub">
-            Joining someone else's household replaces this empty one. If you've already added
-            data here, clear it out first — nothing is merged or deleted behind your back.
-          </p>
-          <form className="hh-inviteform" onSubmit={join}>
-            <input
-              value={joinCode}
-              maxLength={20}
-              placeholder="XXXX-XXXX"
-              onChange={(e) => setJoinCode(e.target.value)}
-              aria-label="Invite code"
-            />
-            <button type="submit" className="hh-btn hh-btn--primary" disabled={busy || !joinCode.trim()}>
-              Join household
-            </button>
-          </form>
-        </section>
-      )}
-
-      {shared && (data?.accounts || []).length > 0 && (
-        <section className="hh-card">
-          <h3 className="hh-h3">Whose account is whose</h3>
-          <p className="hh-sub">
-            Decides whose spending it is, whoever uploads the statement. Joint is split evenly.
-          </p>
-          <ul className="hh-cards">
-            {data.accounts.map((account) => (
+      {!alone && accounts.length > 0 && (
+        <section className="bud-card">
+          <h2 className="bud-h2">Whose account is whose</h2>
+          <p className="bud-sub">Joint accounts are split evenly.</p>
+          <ul className="hh-list">
+            {accounts.map((account) => (
               <li key={account.id}>
-                <span className="hh-card-label">
-                  {account.label}
-                  {account.last4 && <span className="hh-last4">••{account.last4}</span>}
+                <span className="hh-who">
+                  <strong>{account.label}</strong>
+                  {account.last4 && <span>ends in {account.last4}</span>}
                 </span>
                 <Dropdown
                   ariaLabel={`Who owns ${account.label}`}
                   value={account.shared ? "joint" : account.memberUserId || ""}
                   disabled={busy}
-                  onChange={(v) => assignAccount(account.id, v)}
+                  onChange={(whose) => assign(account.id, whose)}
                   options={[
-                    ...active.map((member) => ({
-                      value: member.userId,
-                      label: memberLabel(member, youId),
-                    })),
+                    ...active.map((m) => ({ value: m.userId, label: memberLabel(m, youId) })),
                     { value: "joint", label: "Joint" },
                   ]}
                 />
@@ -476,8 +251,100 @@ const HouseholdPanel = ({ data, loading, error, onReload, onMutate }) => {
         </section>
       )}
 
-      {/* Spend-per-person moved to the dashboard's "Per person" card, where
-          it sits beside income and savings — this tab stays pure admin. */}
+      {isOwner && (
+        <section className="bud-card">
+          <h2 className="bud-h2">Add someone to this household</h2>
+          <p className="bud-sub">
+            {isAdmin ? (
+              <>
+                Somebody new?{" "}
+                <button type="button" className="bud-link" onClick={onOpenAdmin}>
+                  Invite them in Admin
+                </button>
+                . If they already sign in to Budgetter, give them a code.
+              </>
+            ) : (
+              "They need their own Budgetter sign-in. Then give them a code to type in here."
+            )}
+          </p>
+
+          {code ? (
+            <div className="hh-code" role="status">
+              <strong>{code}</strong>
+              <div className="bud-actions">
+                <button type="button" className="bud-btn bud-btn--main" onClick={copyCode}>
+                  {copied ? "Copied" : "Copy"}
+                </button>
+                <button type="button" className="bud-btn" onClick={() => setCode(null)}>
+                  Done
+                </button>
+              </div>
+              <p className="bud-sub">Pass it on now: it won't be shown again. It works once, for 7 days.</p>
+            </div>
+          ) : (
+            <form className="hh-line" onSubmit={makeCode}>
+              <input
+                className="bud-input"
+                value={inviteLabel}
+                maxLength={60}
+                placeholder="Who is it for? (optional)"
+                aria-label="Who is it for?"
+                onChange={(e) => setInviteLabel(e.target.value)}
+              />
+              <button type="submit" className="bud-btn" disabled={busy}>
+                Make a code
+              </button>
+            </form>
+          )}
+
+          {invites.length > 0 && (
+            <ul className="hh-list">
+              {invites.map((invite) => (
+                <li key={invite.id}>
+                  <span className="hh-who">
+                    <strong>{invite.label || "A code"}</strong>
+                    <span>not used yet, works until {new Date(invite.expires_at).toLocaleDateString()}</span>
+                  </span>
+                  <button
+                    type="button"
+                    className="bud-btn"
+                    disabled={busy}
+                    onClick={() =>
+                      change("DELETE", {
+                        query: `?inviteId=${encodeURIComponent(invite.id)}`,
+                        said: "That code doesn't work any more.",
+                      })
+                    }
+                  >
+                    Cancel code
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      )}
+
+      {/* The server also refuses while this household has anything in it. */}
+      {isOwner && alone && (
+        <section className="bud-card">
+          <h2 className="bud-h2">Got a code?</h2>
+          <p className="bud-sub">It moves you to their household. That only works while yours is still empty.</p>
+          <form className="hh-line" onSubmit={join}>
+            <input
+              className="bud-input bud-num"
+              value={joinCode}
+              maxLength={20}
+              placeholder="XXXX-XXXX"
+              aria-label="Household code"
+              onChange={(e) => setJoinCode(e.target.value)}
+            />
+            <button type="submit" className="bud-btn" disabled={busy || !joinCode.trim()}>
+              Join
+            </button>
+          </form>
+        </section>
+      )}
     </div>
   );
 };

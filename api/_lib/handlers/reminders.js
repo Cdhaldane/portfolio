@@ -193,7 +193,7 @@ module.exports = async (req, res) => {
         "",
         `Total: ${fmtMoney(total)}`,
         "",
-        "— Budgetter · manage these in the Monthly tab",
+        "— Budgetter · manage these in the Income & bills tab",
       ].join("\n");
 
       if (dryRun) {

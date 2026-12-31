@@ -108,7 +108,17 @@ module.exports = async (req, res) => {
          ORDER BY t.posted_date DESC, t.id DESC
          LIMIT ${limit} OFFSET ${offset}
       `;
-      return res.status(200).json({ configured: true, transactions: rows });
+      // The first page also says which months there are, for the month filter.
+      const months = offset
+        ? undefined
+        : (
+            await sql`
+              SELECT DISTINCT to_char(posted_date, 'YYYY-MM') AS month
+                FROM budget_transactions WHERE household_id = ${household.id}
+               ORDER BY month DESC
+            `
+          ).map((r) => r.month);
+      return res.status(200).json({ configured: true, transactions: rows, months });
     }
 
     if (req.method === "PATCH") {

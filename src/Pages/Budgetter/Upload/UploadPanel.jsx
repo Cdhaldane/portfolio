@@ -4,6 +4,7 @@ import { CATEGORIES } from "../categories";
 import { fmtMoneyExact } from "../format";
 import { activeMembers, memberLabel } from "../members";
 import { MAPPING_FIELDS } from "../parsers";
+import ConfirmButton from "../ConfirmButton";
 import Dropdown from "../Dropdown";
 import useImportQueue from "./useImportQueue";
 import { HOW_TEXT, KINDS } from "./match";
@@ -120,9 +121,9 @@ const ColumnPicker = ({ item, onDone }) => {
   return (
     <div className="up-columns">
       <p>This file's columns aren't labelled. Which is which?</p>
-      <div className="up-fields">
+      <div className="bud-fields">
         {MAPPING_FIELDS.map((f) => (
-          <div className="up-field" key={f.key}>
+          <div className="bud-field" key={f.key}>
             <span>{f.label}</span>
             <Dropdown
               ariaLabel={f.label}
@@ -133,11 +134,11 @@ const ColumnPicker = ({ item, onDone }) => {
           </div>
         ))}
       </div>
-      <label className="up-check">
+      <label className="bud-check">
         <input type="checkbox" checked={flipSign} onChange={(e) => setFlipSign(e.target.checked)} />
         Purchases are shown as negative
       </label>
-      <button type="button" className="up-btn" disabled={!complete} onClick={() => onDone(mapping, flipSign)}>
+      <button type="button" className="bud-btn" disabled={!complete} onClick={() => onDone(mapping, flipSign)}>
         Continue
       </button>
     </div>
@@ -146,17 +147,17 @@ const ColumnPicker = ({ item, onDone }) => {
 
 /** Name, type and owner of an account that will be added with the import. */
 const NewAccount = ({ draft, members, youUserId, onEdit }) => (
-  <div className="up-fields">
-    <label className="up-field">
+  <div className="bud-fields">
+    <label className="bud-field">
       <span>New account's name</span>
-      <input value={draft.label} maxLength={60} onChange={(e) => onEdit({ label: e.target.value })} />
+      <input className="bud-input" value={draft.label} maxLength={60} onChange={(e) => onEdit({ label: e.target.value })} />
     </label>
-    <div className="up-field">
+    <div className="bud-field">
       <span>Type</span>
       <Dropdown ariaLabel="Account type" value={draft.kind} onChange={(kind) => onEdit({ kind })} options={KINDS} />
     </div>
     {members.length > 1 && (
-      <div className="up-field">
+      <div className="bud-field">
         <span>Whose</span>
         <Dropdown
           ariaLabel="Whose account"
@@ -245,7 +246,7 @@ const Item = ({ item, queue, members, youUserId }) => {
           {canOpen && (
             <button
               type="button"
-              className="up-btn"
+              className="bud-btn"
               aria-expanded={open}
               aria-controls={detailsId}
               onClick={() => setOpen(!open)}
@@ -254,14 +255,14 @@ const Item = ({ item, queue, members, youUserId }) => {
             </button>
           )}
           {item.status === "saved" ? (
-            <button type="button" className="up-btn" onClick={() => queue.undo(item.id)}>
+            <button type="button" className="bud-btn" onClick={() => queue.undo(item.id)}>
               Undo
             </button>
           ) : (
             item.status !== "saving" && (
               <button
                 type="button"
-                className="up-btn up-btn--icon"
+                className="bud-btn bud-btn--icon"
                 aria-label={`Remove ${item.name}`}
                 onClick={() => queue.remove(item.id)}
               >
@@ -272,7 +273,7 @@ const Item = ({ item, queue, members, youUserId }) => {
         </div>
       </div>
 
-      {item.error && item.status !== "twin" && <p className="up-error">{item.error}</p>}
+      {item.error && item.status !== "twin" && <p className="bud-error">{item.error}</p>}
 
       {item.status === "columns" && (
         <ColumnPicker item={item} onDone={(mapping, flip) => queue.setColumns(item.id, mapping, flip)} />
@@ -284,7 +285,7 @@ const Item = ({ item, queue, members, youUserId }) => {
             {copyOf.rows} of these {preview.newCount} rows are already saved in {copyOf.account}. Saved here too,
             they would count twice. If {copyOf.account} is the wrong place, remove that import below.
           </p>
-          <button type="button" className="up-btn" onClick={() => queue.keepAccount(item.id)}>
+          <button type="button" className="bud-btn" onClick={() => queue.keepAccount(item.id)}>
             It's fine, keep both
           </button>
         </div>
@@ -298,13 +299,13 @@ const Item = ({ item, queue, members, youUserId }) => {
           {review.account.suggestedId && (
             <button
               type="button"
-              className="up-btn up-btn--main"
+              className="bud-btn bud-btn--main"
               onClick={() => queue.chooseAccount(item.id, review.account.suggestedId)}
             >
               Use {accountName(review.account.suggestedId)}
             </button>
           )}
-          <button type="button" className="up-btn" onClick={() => queue.keepAccount(item.id)}>
+          <button type="button" className="bud-btn" onClick={() => queue.keepAccount(item.id)}>
             Keep it here
           </button>
         </div>
@@ -343,7 +344,7 @@ const Item = ({ item, queue, members, youUserId }) => {
             <RowTable rows={finalRows(item)} onEdit={(index, changes) => queue.editRow(item.id, index, changes)} />
           )}
           {(all || lookAt.length < preview.rows.length) && (
-            <button type="button" className="up-btn" onClick={() => setAll(!all)}>
+            <button type="button" className="bud-btn" onClick={() => setAll(!all)}>
               {all ? "Show only what stands out" : `Show all ${preview.rows.length} rows`}
             </button>
           )}
@@ -360,8 +361,6 @@ const AccountOnFile = ({ account, imports, onRemove }) => {
   const [error, setError] = useState("");
   const listId = useId();
   const remove = async (i) => {
-    const name = i.filename || "this import";
-    if (!window.confirm(`Take ${name} back out of ${account.label}? Its ${i.rows} transactions are deleted.`)) return;
     setBusy(i.id);
     setError(await onRemove(i.id));
     setBusy(null);
@@ -391,14 +390,19 @@ const AccountOnFile = ({ account, imports, onRemove }) => {
               <span className="up-meta">
                 {shortDate(i.first_date)} to {shortDate(i.last_date, true)}, {i.rows} rows
               </span>
-              <button type="button" className="up-btn" disabled={busy !== null} onClick={() => remove(i)}>
+              <ConfirmButton
+                question={`Take ${i.filename || "this import"} back out of ${account.label}? Its ${i.rows} transactions are deleted.`}
+                yes="Remove"
+                disabled={busy !== null}
+                onConfirm={() => remove(i)}
+              >
                 {busy === i.id ? "Removing…" : "Remove"}
-              </button>
+              </ConfirmButton>
             </li>
           ))}
         </ul>
       )}
-      {error && <p className="up-error">{error}</p>}
+      {error && <p className="bud-error">{error}</p>}
     </li>
   );
 };
@@ -406,7 +410,7 @@ const AccountOnFile = ({ account, imports, onRemove }) => {
 /** What's saved so far: a missing month is easy to spot, a wrong import can go. */
 const OnFile = ({ accounts, imports, onRemove }) => (
   <section className="up-onfile" aria-label="Statements so far">
-    <h2>So far</h2>
+    <h2 className="bud-h2">So far</h2>
     <ul>
       {accounts.map((a) => (
         <AccountOnFile
@@ -427,7 +431,7 @@ const UploadPanel = ({ members, youUserId, onChanged }) => {
   const { items, ready, importing, working } = queue;
 
   return (
-    <div className="up">
+    <div className="bud-panel">
       <DropZone onFiles={queue.add} small={items.length > 0} />
 
       {items.length > 0 && (
@@ -442,7 +446,7 @@ const UploadPanel = ({ members, youUserId, onChanged }) => {
         <div className="up-bar">
           <button
             type="button"
-            className="up-btn up-btn--main up-btn--big"
+            className="bud-btn bud-btn--main bud-btn--big"
             disabled={importing || ready === 0}
             onClick={queue.importAll}
           >

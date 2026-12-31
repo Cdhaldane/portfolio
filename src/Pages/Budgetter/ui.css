@@ -1,0 +1,349 @@
+/* What every Budgetter tab is made of (.bud-*): one button, one field, one
+   card, one row of choices. A tab's own stylesheet only adds what is its own.
+   Tokens come from .bud in Budgetter.css. */
+
+/* ---- text ---- */
+.bud-h2 {
+  font-family: "Space Grotesk", sans-serif;
+  font-weight: 600;
+  font-size: 1.1rem;
+  line-height: 1.3;
+  margin: 0;
+}
+
+.bud-sub {
+  font-size: 0.9rem;
+  line-height: 1.55;
+  color: var(--ink-soft);
+  max-width: 62ch;
+  margin: 0;
+}
+
+.bud-error,
+.bud-done {
+  font-size: 0.9rem;
+  line-height: 1.5;
+  margin: 0;
+}
+
+.bud-error {
+  color: var(--bad-text);
+}
+
+.bud-done {
+  color: var(--good-text);
+}
+
+.bud-num {
+  font-family: "IBM Plex Mono", monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- surfaces ---- */
+.bud-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.bud-card {
+  padding: 20px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+}
+
+.bud-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  margin-bottom: 14px;
+}
+
+.bud-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  padding: 40px 24px;
+  text-align: center;
+  color: var(--ink-soft);
+  border: 1px dashed var(--line);
+  border-radius: 16px;
+}
+
+.bud-empty p {
+  margin: 0;
+  max-width: 46ch;
+}
+
+/* ---- buttons ---- */
+.bud-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex: none;
+  min-height: 36px;
+  padding: 0 16px;
+  font-family: "Space Grotesk", sans-serif;
+  font-weight: 600;
+  font-size: 0.85rem;
+  line-height: 1.2;
+  color: var(--ink);
+  background: none;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  cursor: pointer;
+  transition:
+    border-color 0.25s cubic-bezier(0.16, 1, 0.3, 1),
+    transform 0.15s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.bud-btn:hover:not(:disabled) {
+  border-color: var(--blue);
+}
+
+.bud-btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.bud-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* The same deep blue in both themes, so white on it is always readable. */
+.bud-btn--main {
+  color: #fff;
+  background: var(--fill);
+  border-color: transparent;
+}
+
+.bud-btn--main:hover:not(:disabled) {
+  border-color: transparent;
+  background: var(--fill-hover);
+}
+
+.bud-btn--danger {
+  color: var(--bad-text);
+}
+
+.bud-btn--danger:hover:not(:disabled) {
+  border-color: var(--bad-text);
+}
+
+.bud-btn--big {
+  min-height: 46px;
+  padding: 0 24px;
+  font-size: 0.98rem;
+}
+
+.bud-btn--icon {
+  width: 36px;
+  padding: 0;
+}
+
+.bud-link {
+  font: inherit;
+  color: var(--link);
+  background: none;
+  border: none;
+  padding: 0;
+  text-align: left;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.bud-link:hover {
+  color: var(--ink);
+}
+
+.bud-btn:focus-visible,
+.bud-link:focus-visible,
+.bud-switch-btn:focus-visible,
+.bud-input:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+
+.bud-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+/* ConfirmButton: the question takes the whole line and the buttons it stands
+   beside step aside until it's answered. */
+.bud-confirm {
+  display: flex;
+  flex: 1 1 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  grid-column: 1 / -1;
+}
+
+.bud-confirm-q {
+  flex: 1 1 200px;
+  font-size: 0.88rem;
+  line-height: 1.45;
+}
+
+.bud-actions:has(> .bud-confirm) {
+  flex: 1 1 100%;
+  grid-column: 1 / -1;
+}
+
+.bud-actions:has(> .bud-confirm) > :not(.bud-confirm) {
+  display: none;
+}
+
+/* ---- fields ---- */
+.bud-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 14px;
+}
+
+.bud-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  font-size: 0.82rem;
+  color: var(--ink-soft);
+}
+
+.bud-field .bdd {
+  width: 100%;
+}
+
+.bud-field small {
+  font-size: 0.78rem;
+  line-height: 1.4;
+}
+
+.bud-input {
+  width: 100%;
+  min-width: 0;
+  min-height: 40px;
+  font-family: "Inter", system-ui, sans-serif;
+  font-size: 0.9rem;
+  color: var(--ink);
+  background-color: var(--field);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 8px 12px;
+}
+
+.bud-input::placeholder {
+  color: var(--ink-soft);
+  opacity: 0.75;
+}
+
+.bud-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 40px;
+  font-size: 0.88rem;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.bud-check input {
+  width: 17px;
+  height: 17px;
+  flex: none;
+  margin: 0;
+  accent-color: var(--fill);
+}
+
+/* ---- a few choices side by side ---- */
+.bud-switch {
+  display: inline-flex;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+}
+
+.bud-switch::-webkit-scrollbar {
+  display: none;
+}
+
+.bud-switch-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  flex: none;
+  min-height: 30px;
+  padding: 0 14px;
+  font-family: "Space Grotesk", sans-serif;
+  font-weight: 600;
+  font-size: 0.82rem;
+  white-space: nowrap;
+  color: var(--ink-soft);
+  background: none;
+  border: none;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.bud-switch-btn:hover:not(:disabled) {
+  color: var(--ink);
+}
+
+.bud-switch-btn.is-active {
+  color: #fff;
+  background: var(--fill);
+}
+
+/* ---- people ---- */
+.bud-avatar {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  font-family: "Space Grotesk", sans-serif;
+  font-weight: 600;
+  font-size: 0.8rem;
+  color: #fff;
+  background: linear-gradient(135deg, var(--fill), #4d7340);
+}
+
+/* ---- touch ---- */
+@media (max-width: 768px) {
+  .bud-btn {
+    min-height: 42px;
+  }
+  .bud-btn--icon {
+    width: 42px;
+  }
+  .bud-switch-btn {
+    min-height: 38px;
+  }
+  .bud-input {
+    min-height: 44px;
+  }
+  .bud-card {
+    padding: 18px 16px;
+  }
+  .bud-link {
+    padding: 8px 0;
+    margin: -8px 0;
+  }
+}

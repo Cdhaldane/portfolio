@@ -13,6 +13,14 @@
      the light paper (2.7:1 / 2.9:1); these pass 4.5:1 in both themes. */
   --good-text: #3e6b34;
   --bad-text: #b23a1a;
+  --link: #1741c9;
+  /* Filled buttons: one blue for both themes, white on it is 5.9:1. The light
+     --blue of the dark theme can't carry white text (2.9:1). */
+  --fill: #2458e0;
+  --fill-hover: #1c49c0;
+  --field: #f5f7f1; /* solid: glass under a list or a caret reads as mush */
+  --tint: rgba(47, 107, 255, 0.08);
+  --gutter: clamp(16px, 4vw, 24px);
 
   min-height: 100vh;
   /* dvh where supported: 100vh is iOS's LARGE viewport, which overshoots
@@ -23,7 +31,7 @@
     var(--paper);
   color: var(--ink);
   font-family: "Inter", system-ui, sans-serif;
-  padding: clamp(20px, 5vw, 48px) clamp(16px, 4vw, 24px) 96px;
+  padding: clamp(20px, 5vw, 48px) var(--gutter) 96px;
   /* Containment guard: a single overflowing child in any panel must never
      become whole-page horizontal scroll. Rows that mean to scroll (tabs,
      charts, tables) own their overflow-x already. `clip` where supported:
@@ -42,32 +50,25 @@
   --blue-deep: #3f6fff;
   --good-text: #97c283;
   --bad-text: #ff8a68;
+  --link: #9db9ff;
+  --field: #1d1f1a;
+  --tint: rgba(110, 147, 255, 0.12);
   background:
     radial-gradient(120% 70% at 100% 0%, #181a15 0%, var(--paper) 55%),
     var(--paper);
 }
 
-/*
- * Custom select chevron. The native one is drawn flush against the right
- * edge and can't be repositioned, so replace it with an inline SVG inset
- * from the border. Two constraints on the per-panel select rules:
- *   - they must set background-color, NOT the `background` shorthand,
- *     or they'd reset this background-image;
- *   - :not([multiple]) bumps specificity to (0,2,1) so the padding-right
- *     reserving room for the chevron beats their `padding` shorthands.
- */
-.bud select:not([multiple]) {
-  -webkit-appearance: none;
-  appearance: none;
-  padding-right: 34px;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 6l4 4 4-4' fill='none' stroke='%231a1a17' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
-  background-repeat: no-repeat;
-  background-position: right 12px center;
-  background-size: 14px 14px;
+/* App.css gives .main `overflow: hidden`, which makes it the box anything
+   sticky sticks to, and it never scrolls. `clip` cuts off the same overflow
+   without that, so the tabs and Upload's Import button can follow you. */
+.main:has(.bud) {
+  overflow: clip;
 }
 
-[data-theme="dark"] .bud select:not([multiple]) {
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 6l4 4 4-4' fill='none' stroke='%23eef2e9' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+/* The theme switch scrolls away with the header instead of floating over the
+   tabs once they stick to the top. */
+.main:has(.bud) .global-theme {
+  position: absolute;
 }
 
 .bud-inner {
@@ -96,12 +97,6 @@
   display: none !important;
 }
 
-.bud-stack {
-  display: flex;
-  flex-direction: column;
-  gap: 40px;
-}
-
 /* ---- header ---- */
 .bud-head {
   display: flex;
@@ -109,7 +104,14 @@
   align-items: baseline;
   justify-content: space-between;
   gap: 4px 20px;
-  margin-bottom: 14px;
+  margin-bottom: 10px;
+}
+
+/* Room for the theme switch in the corner, until the page has side margins. */
+@media (max-width: 1180px) {
+  .bud-head {
+    padding-right: 88px;
+  }
 }
 
 .bud-title {
@@ -140,9 +142,16 @@
 
 /* ---- tabs ---- */
 .bud-tabs {
+  position: sticky;
+  top: 0;
+  z-index: 5;
   display: flex;
-  gap: 6px;
-  margin-bottom: 24px;
+  gap: 24px;
+  margin: 0 calc(-1 * var(--gutter)) 24px;
+  padding: 0 var(--gutter);
+  background: color-mix(in srgb, var(--paper) 86%, transparent);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
   border-bottom: 1px solid var(--line);
   /* The tabs don't fit a phone — scroll the row, never the page. */
   overflow-x: auto;
@@ -163,20 +172,22 @@
   background: none;
   border: none;
   border-bottom: 2px solid transparent;
-  padding: 10px 4px 12px;
-  margin-bottom: -1px;
+  min-height: 46px;
+  padding: 0 2px;
   cursor: pointer;
   transition:
     color 0.25s cubic-bezier(0.16, 1, 0.3, 1),
     border-color 0.25s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
-.bud-tab + .bud-tab {
-  margin-left: 18px;
-}
-
 .bud-tab:hover {
   color: var(--ink);
+}
+
+.bud-tab:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: -4px;
+  border-radius: 8px;
 }
 
 .bud-tab.is-active {
@@ -213,6 +224,13 @@
   }
   .bud-signout {
     min-height: 40px;
+  }
+  /* A fading edge says there are more tabs that way. */
+  .bud-tabs {
+    gap: 20px;
+    padding-right: 40px;
+    -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 36px), transparent);
+    mask-image: linear-gradient(90deg, #000 calc(100% - 36px), transparent);
   }
 }
 

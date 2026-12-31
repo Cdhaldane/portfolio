@@ -40,6 +40,21 @@ export const addMonths = (key, delta) => {
   return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
 };
 
+/** Every month of a period ("2026-08" or "2026"), none later than `latest`. */
+export const monthsIn = (period, latest) =>
+  period.length === 7
+    ? [period]
+    : Array.from({ length: 12 }, (_, i) => `${period}-${String(i + 1).padStart(2, "0")}`).filter(
+        (key) => !latest || key <= latest
+      );
+
+/** "2026-08-12" as "Aug 12", or longer when asked. UTC, or it's a day early here. */
+export const fmtDay = (iso, parts = { month: "short", day: "numeric" }) =>
+  new Date(`${String(iso).slice(0, 10)}T00:00:00Z`).toLocaleDateString(undefined, {
+    ...parts,
+    timeZone: "UTC",
+  });
+
 /** Whole months from `a` to `b` — negative when b is earlier. */
 export const monthDiff = (a, b) => {
   const [ay, am] = a.split("-").map(Number);
@@ -47,7 +62,11 @@ export const monthDiff = (a, b) => {
   return (by - ay) * 12 + (bm - am);
 };
 
-export const currentMonthKey = () => new Date().toISOString().slice(0, 7);
+/** This month here, not in UTC, where the evening of the 31st is already next month. */
+export const currentMonthKey = () => {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+};
 
 /** Is a windowed item (recurring payment OR income source) active in a given "YYYY-MM" month? */
 export const recurringActiveIn = (item, monthKey) =>
@@ -57,7 +76,7 @@ export const recurringActiveIn = (item, monthKey) =>
  * Sum of active recurring items for one month — EXCLUDING items billed to a
  * tracked card (on_card): their real charges arrive via statement upload,
  * so counting the recurring amount too would double-count them. On-card
- * items exist for the Monthly tab's list/due-dates, not for dashboard math.
+ * items exist for the Income & bills list and due dates, not for dashboard math.
  */
 export const fixedForMonth = (recurring, monthKey) =>
   recurring.reduce(

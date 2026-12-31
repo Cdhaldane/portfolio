@@ -200,9 +200,7 @@
   display: inline-flex;
   align-items: center;
   min-height: 44px;
-  font-family: "IBM Plex Mono", monospace;
-  font-size: 0.78rem;
-  letter-spacing: 0.08em;
+  font-size: 0.9rem;
   color: var(--ink-soft);
   text-decoration: none;
   transition: color 0.25s cubic-bezier(0.16, 1, 0.3, 1);

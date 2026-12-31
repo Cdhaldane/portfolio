@@ -1,16 +1,18 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { failureText, useSession } from "./session";
 import { activeMembers } from "./members";
+// Before the panels: their own rules have to come after the shared ones.
+import "./Budgetter.css";
+import "./ui.css";
 import SpendingDashboard from "./Dashboard/SpendingDashboard";
 import UploadPanel from "./Upload/UploadPanel";
 import TransactionsList from "./Transactions/TransactionsList";
-import RecurringPanel from "./Recurring/RecurringPanel";
-import IncomePanel from "./Recurring/IncomePanel";
+import MoneyPanel from "./Recurring/MoneyPanel";
 import AskPanel from "./Ask/AskPanel";
 import AffordPanel from "./Afford/AffordPanel";
 import HouseholdPanel from "./Household/HouseholdPanel";
+import AdminPanel from "./Admin/AdminPanel";
 import BudBackground from "./BudBackground";
-import "./Budgetter.css";
 
 const TABS = [
   ["dashboard", "Dashboard"],
@@ -21,6 +23,32 @@ const TABS = [
   ["afford", "Afford"],
   ["household", "Household"],
 ];
+const ADMIN_TAB = ["admin", "Admin"];
+
+/**
+ * The open tab, kept in the address (/budgetter#upload): a reload stays where
+ * you were, and a phone's back button goes to the last tab instead of leaving.
+ */
+const useTab = (tabs) => {
+  const read = useCallback(() => {
+    const key = window.location.hash.slice(1);
+    return tabs.some(([k]) => k === key) ? key : tabs[0][0];
+  }, [tabs]);
+  const [tab, setTab] = useState(read);
+  useEffect(() => {
+    const onBack = () => setTab(read());
+    window.addEventListener("popstate", onBack);
+    return () => window.removeEventListener("popstate", onBack);
+  }, [read]);
+  const openTab = (key) => {
+    if (key === tab) return;
+    // The router's own state goes along, or it loses count of the history.
+    window.history.pushState(window.history.state, "", `#${key}`);
+    setTab(key);
+    if (window.scrollY > 0) window.scrollTo(0, 0);
+  };
+  return [tab, openTab];
+};
 
 /*
  * /budgetter. Each tab shows its own panel and nothing else.
@@ -32,10 +60,13 @@ const TABS = [
  *   - monthlyToken   the Income & bills lists refetch. Separate, so they don't
  *                    fetch twice after their own edits
  * The household is fetched here because nearly every panel needs its members.
+ * The Admin tab exists only for the admin; the server decides who that is.
  */
 const Budgetter = () => {
   const { user, api, signOut } = useSession();
-  const [tab, setTab] = useState("dashboard");
+  const tabs = useMemo(() => (user.isAdmin ? [...TABS, ADMIN_TAB] : TABS), [user.isAdmin]);
+  const [tab, openTab] = useTab(tabs);
+  const tabRefs = useRef({});
   const [refreshToken, setRefreshToken] = useState(0);
   const [monthlyToken, setMonthlyToken] = useState(0);
   const [household, setHousehold] = useState({ data: null, loading: true, error: "" });
@@ -54,6 +85,11 @@ const Budgetter = () => {
   useEffect(() => {
     loadHousehold();
   }, [loadHousehold]);
+
+  // The row of tabs scrolls sideways on a phone: keep the open one in sight.
+  useEffect(() => {
+    tabRefs.current[tab]?.scrollIntoView?.({ block: "nearest", inline: "center" });
+  }, [tab]);
 
   // Shared = 2+ active members. Drives the dashboard's person switch and the
   // Transactions default of "your accounts"; alone, there's nothing to scope.
@@ -77,14 +113,16 @@ const Budgetter = () => {
         youUserId={youUserId}
         members={members}
         onMutate={() => {
-          // "Track" writes a bill, which the Income & bills lists must hear of.
+          // "Add to bills" writes a bill, which the Income & bills tab must hear of.
           listRef.current?.refresh();
           refreshMonthly();
         }}
-        onOpenTransactions={(category) => {
-          listRef.current?.setFilters({ category });
-          setTab("transactions");
+        onOpenTransactions={(filters) => {
+          listRef.current?.setFilters(filters);
+          openTab("transactions");
         }}
+        onOpenUpload={() => openTab("upload")}
+        onOpenMonthly={() => openTab("monthly")}
       />
     ),
     upload: (
@@ -102,24 +140,23 @@ const Budgetter = () => {
       <TransactionsList
         ref={listRef}
         onMutate={refreshDashboard}
+        onOpenUpload={() => openTab("upload")}
         members={members}
         youUserId={youUserId}
       />
     ),
     monthly: (
-      <div className="bud-stack">
-        <IncomePanel
-          onMutate={refreshDashboard}
-          refreshToken={monthlyToken}
-          members={members}
-          youUserId={youUserId}
-        />
-        <RecurringPanel
-          onMutate={refreshDashboard}
-          refreshToken={monthlyToken}
-          members={members}
-          youUserId={youUserId}
-        />
+      <div className="bud-panel">
+        {["income", "bills"].map((kind) => (
+          <MoneyPanel
+            key={kind}
+            kind={kind}
+            onMutate={refreshDashboard}
+            refreshToken={monthlyToken}
+            members={members}
+            youUserId={youUserId}
+          />
+        ))}
       </div>
     ),
     afford: (
@@ -130,7 +167,7 @@ const Budgetter = () => {
           refreshDashboard();
           refreshMonthly();
         }}
-        onOpenMonthly={() => setTab("monthly")}
+        onOpenMonthly={() => openTab("monthly")}
       />
     ),
     household: (
@@ -138,6 +175,8 @@ const Budgetter = () => {
         data={household.data}
         loading={household.loading}
         error={household.error}
+        isAdmin={user.isAdmin}
+        onOpenAdmin={() => openTab("admin")}
         onReload={loadHousehold}
         onMutate={() => {
           // Joining swaps the whole ledger under us.
@@ -146,6 +185,7 @@ const Budgetter = () => {
         }}
       />
     ),
+    admin: user.isAdmin && <AdminPanel />,
   };
 
   return (
@@ -163,20 +203,23 @@ const Budgetter = () => {
         </header>
 
         <nav className="bud-tabs" aria-label="Budgetter sections">
-          {TABS.map(([key, label]) => (
+          {tabs.map(([key, label]) => (
             <button
               key={key}
+              ref={(el) => {
+                tabRefs.current[key] = el;
+              }}
               type="button"
               className={`bud-tab ${tab === key ? "is-active" : ""}`}
               aria-current={tab === key ? "page" : undefined}
-              onClick={() => setTab(key)}
+              onClick={() => openTab(key)}
             >
               {label}
             </button>
           ))}
         </nav>
 
-        {TABS.map(([key]) => (
+        {tabs.map(([key]) => (
           <div key={key} hidden={tab !== key} data-tab={key}>
             {panels[key]}
           </div>

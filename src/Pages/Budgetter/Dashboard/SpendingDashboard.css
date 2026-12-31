@@ -1,283 +1,40 @@
-/* Reads --ink/--paper/--blue/etc. from the ancestor .bud page wrapper.
-   Status text tokens are chart-local and WCAG-checked against the card
-   surfaces in both modes (see the dataviz validation in the build notes):
-   light  #3e6b34 5.97:1 · #b23a1a 5.70:1
-   dark   #97c283 7.98:1 · #ff8a68 7.00:1 */
+/* Dashboard tab (.bdb-*). Buttons, cards, fields and the token values are in
+   ../ui.css and ../Budgetter.css. */
 
 .bdb {
-  --good-text: #3e6b34;
-  --bad-text: #b23a1a;
-  display: flex;
-  flex-direction: column;
-  gap: 20px;
   transition: opacity 0.2s ease;
 }
 
-[data-theme="dark"] .bdb {
-  --good-text: #97c283;
-  --bad-text: #ff8a68;
-}
-
-/* Refetch keeps the frame: hold the previous render at reduced opacity. */
+/* A refetch keeps the old numbers in place, dimmed. */
 .bdb.is-refreshing {
   opacity: 0.6;
   pointer-events: none;
 }
 
-.bdb-loading,
-.bdb-empty {
-  padding: 40px 24px;
-  text-align: center;
-  color: var(--ink-soft);
-  border: 1px dashed var(--line);
-  border-radius: 16px;
-}
-
-.bdb-empty p {
-  margin: 0 0 12px;
-}
-
-/* ---- cards ---- */
-.bdb-card {
-  padding: 20px 22px;
-  background: var(--card);
-  border: 1px solid var(--line);
-  border-radius: 16px;
-  -webkit-backdrop-filter: blur(8px);
-  backdrop-filter: blur(8px);
-}
-
-.bdb-h {
-  font-family: "Space Grotesk", sans-serif;
-  font-weight: 600;
-  font-size: 1.05rem;
-  margin: 0 0 16px;
-}
-
-.bdb-h-sub {
-  font-family: "IBM Plex Mono", monospace;
-  font-size: 0.72rem;
-  font-weight: 400;
-  letter-spacing: 0.06em;
-  color: var(--ink-soft);
-}
-
-.bdb-sub {
-  font-size: 0.88rem;
-  color: var(--ink-soft);
-  margin: 0 0 12px;
-}
-
-.bdb-error {
-  font-size: 0.82rem;
-  color: var(--bad-text);
-  margin: 8px 0 0;
-}
-
-/* ---- KPI tiles ---- */
-.bdb-tiles {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-  gap: 14px;
-}
-
-.bdb-tile {
-  padding: 16px 18px;
-  background: var(--card);
-  border: 1px solid var(--line);
-  border-radius: 16px;
-  -webkit-backdrop-filter: blur(8px);
-  backdrop-filter: blur(8px);
-}
-
-.bdb-tile-label {
-  font-family: "IBM Plex Mono", monospace;
-  font-size: 0.68rem;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  color: var(--ink-soft);
-  margin: 0 0 6px;
-}
-
-.bdb-tile-value {
-  font-family: "Space Grotesk", sans-serif;
-  font-weight: 600;
-  font-size: 1.8rem;
-  line-height: 1.05;
-  margin: 0 0 6px;
-}
-
-.bdb-tile-value.is-good {
+.bdb .is-good {
   color: var(--good-text);
 }
 
-.bdb-tile-value.is-bad {
+.bdb .is-bad {
   color: var(--bad-text);
 }
 
-.bdb-tile-sub {
-  font-size: 0.78rem;
-  color: var(--ink-soft);
-  margin: 0;
-}
-
-.bdb-tile-delta {
-  font-family: "IBM Plex Mono", monospace;
-  font-size: 0.75rem;
-  margin: 0 0 6px;
+.bdb-note {
+  font-size: 0.84rem;
   color: var(--ink-soft);
 }
 
-.bdb-tile-delta.is-bad {
-  color: var(--bad-text);
-}
-
-.bdb-tile-delta.is-good {
-  color: var(--good-text);
-}
-
-.bdb-spark {
-  display: block;
-  width: 96px;
-  height: 28px;
-  overflow: visible;
-}
-
-.bdb-spark-line {
-  fill: none;
-  stroke: var(--ink-soft);
-  stroke-opacity: 0.45;
-  stroke-width: 1.5;
-  stroke-linejoin: round;
-  stroke-linecap: round;
-}
-
-.bdb-spark-dot {
-  fill: var(--blue);
-  stroke: var(--paper);
-  stroke-width: 2;
-}
-
-/* ---- controls row ---- */
-.bdb-controls {
-  display: flex;
-  justify-content: flex-start;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
-/* Period picker — same state as clicking a chart bar, shaped like the
-   Months/Years pill beside it. Solid background (not glass) for the same
-   native-popup reason documented in UploadPanel.css. */
-.bdb-period-select {
-  font-family: "Space Grotesk", sans-serif;
-  font-weight: 600;
-  font-size: 0.8rem;
-  color: var(--ink);
-  background-color: #f5f7f1;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  padding: 7px 14px;
-  cursor: pointer;
-}
-
-.bdb-period-select option {
-  font-family: "Inter", system-ui, sans-serif;
-  font-weight: 400;
-  color: var(--ink);
-  background: #f5f7f1;
-}
-
-[data-theme="dark"] .bdb-period-select {
-  background-color: #1d1f1a;
-}
-
-[data-theme="dark"] .bdb-period-select option {
-  background: #1d1f1a;
-}
-
-.bdb-toggle {
-  display: inline-flex;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  padding: 3px;
-  gap: 2px;
-}
-
-/* Member pills: the monogram carries identity (color never does — the same
-   signature gradient paints every member, like the Household tab avatars). */
-.bdb-toggle-btn--person {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-}
-
-.bdb-scope-ava {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
-  background: linear-gradient(135deg, var(--blue), var(--sage));
-  color: #fff;
-  font-family: "Space Grotesk", sans-serif;
-  font-size: 0.52rem;
-  font-weight: 700;
-  letter-spacing: 0.02em;
-  flex: none;
-}
-
-/* "household" marker on the one card that deliberately ignores a member
-   scope — budgets are household caps, and tracking them against one person
-   would under-report. It declares itself instead of silently mixing scopes. */
-.bdb-scope-chip {
-  font-family: "IBM Plex Mono", monospace;
-  font-size: 0.58rem;
-  font-weight: 400;
-  letter-spacing: 0.09em;
-  text-transform: uppercase;
+.bdb-foot {
+  font-size: 0.84rem;
+  line-height: 1.55;
   color: var(--ink-soft);
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  padding: 1px 7px;
-  margin-left: 7px;
-  vertical-align: middle;
-  white-space: nowrap;
+  margin: 14px 0 0;
 }
 
-.bdb-toggle-btn {
-  font-family: "Space Grotesk", sans-serif;
-  font-weight: 600;
-  font-size: 0.8rem;
-  color: var(--ink-soft);
-  background: none;
-  border: none;
-  border-radius: 999px;
-  padding: 6px 16px;
-  cursor: pointer;
-  transition: background 0.25s cubic-bezier(0.16, 1, 0.3, 1),
-    color 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+.bdb-gap {
+  margin-bottom: 14px;
 }
 
-.bdb-toggle-btn.is-active {
-  color: #fff;
-  background: var(--blue);
-}
-
-/* Dark mode remaps --blue to a light #6e93ff — white text on it is 2.9:1.
-   Dark ink (--paper resolves to #121310 here) reads at ~6.5:1. */
-[data-theme="dark"] .bdb-toggle-btn.is-active {
-  color: var(--paper);
-}
-
-[data-theme="dark"] .bdb-toggle-btn.is-active .bdb-scope-ava {
-  /* keep the monogram legible against the active pill */
-  box-shadow: 0 0 0 1px rgba(18, 19, 16, 0.4);
-}
-
-/* ---- error banner (refresh failed after data loaded) ---- */
 .bdb-banner {
   display: flex;
   align-items: center;
@@ -286,19 +43,69 @@
   padding: 10px 16px;
   border: 1px solid var(--bad-text);
   border-radius: 12px;
-  font-size: 0.85rem;
+  font-size: 0.9rem;
   color: var(--bad-text);
 }
 
-/* ---- card head + legend ---- */
-.bdb-card-head {
+.bdb-controls {
   display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 12px;
   flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
 }
 
+/* ---- the period in a few numbers ---- */
+.bdb-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 14px;
+}
+
+.bdb-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+  padding: 16px 18px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+}
+
+.bdb-tile p {
+  margin: 0;
+}
+
+.bdb-tile-label {
+  font-size: 0.86rem;
+  color: var(--ink-soft);
+}
+
+.bdb-tile-value {
+  font-family: "Space Grotesk", sans-serif;
+  font-weight: 600;
+  font-size: 1.8rem;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+
+.bdb-tile-sub,
+.bdb-tile-link {
+  font-size: 0.84rem;
+  line-height: 1.45;
+}
+
+.bdb-tile-sub:not(.is-good):not(.is-bad) {
+  color: var(--ink-soft);
+}
+
+.bdb-tile .bud-btn {
+  margin-top: 4px;
+}
+
+/* ---- charts ---- */
 .bdb-legend {
   display: flex;
   gap: 14px;
@@ -308,9 +115,7 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-family: "IBM Plex Mono", monospace;
-  font-size: 0.68rem;
-  letter-spacing: 0.06em;
+  font-size: 0.82rem;
   color: var(--ink-soft);
 }
 
@@ -328,29 +133,17 @@
   background: var(--blue-deep);
 }
 
-/* Income legend key mirrors the benchmark tick: a short ink line, not a
-   filled block — it's a reference mark, not a series fill. */
+/* A short line, like the mark it explains: a reference, not a series. */
 .bdb-swatch--income {
   height: 2px;
   border-radius: 1px;
   background: var(--ink);
   opacity: 0.75;
-  align-self: center;
 }
 
-/* ---- bar chart ---- */
-/* On narrow screens the chart scrolls in its own container instead of
-   scaling its 720px viewBox down to illegible ~4px text. chartinner is the
-   tooltip's positioning context so % coords track the SVG, not the
-   scrollport. */
+/* The tooltip is placed in % of this box, which is exactly the drawing. */
 .bdb-chartwrap {
-  overflow-x: auto;
-  -webkit-overflow-scrolling: touch;
-}
-
-.bdb-chartinner {
   position: relative;
-  min-width: 640px;
 }
 
 .bdb-chart {
@@ -364,31 +157,33 @@
   stroke-width: 1;
 }
 
-.bdb-axis {
-  stroke: var(--line);
-  stroke-width: 1;
+.bdb-tick,
+.bdb-xlabel,
+.bdb-bar-label {
+  font-family: "IBM Plex Mono", monospace;
+  font-size: 11px;
+  fill: var(--ink-soft);
 }
 
 .bdb-tick {
-  font-family: "IBM Plex Mono", monospace;
-  font-size: 10px;
-  fill: var(--ink-soft);
   text-anchor: end;
 }
 
 .bdb-xlabel {
-  font-family: "IBM Plex Mono", monospace;
-  font-size: 10px;
-  fill: var(--ink-soft);
+  font-size: 10.5px;
   text-anchor: middle;
 }
 
-/* Stacked segments: card spend in --blue, fixed costs in --blue-deep (two
-   steps of one ramp). Unselected bars de-emphasize via fill-opacity but
-   keep a full-opacity 1px stroke so every mark stays >=3:1 perceivable
-   (WCAG 1.4.11) — the outline defines the object even when the fill is
-   recessive. */
-.bdb-seg {
+.bdb-bar-label {
+  font-weight: 600;
+  fill: var(--ink);
+  text-anchor: middle;
+}
+
+/* Bars that aren't selected fade in the fill but keep a full-strength outline,
+   so every mark stays at least 3:1 against the card (WCAG 1.4.11). */
+.bdb-seg,
+.bdb-sav {
   stroke-width: 1;
   fill-opacity: 0.45;
   transition: fill-opacity 0.2s ease;
@@ -404,52 +199,33 @@
   stroke: var(--blue-deep);
 }
 
-.bdb-chart g.is-selected .bdb-seg {
-  fill-opacity: 1;
+.bdb-sav--pos {
+  fill: var(--sage);
+  stroke: var(--sage);
 }
 
-.bdb-chart g:hover:not(.is-selected) .bdb-seg {
+.bdb-sav--neg {
+  fill: var(--accent);
+  stroke: var(--accent);
+}
+
+.bdb-chart g:hover > .bdb-seg,
+.bdb-chart g:hover > .bdb-sav {
   fill-opacity: 0.72;
 }
 
-/* Income benchmark tick — neutral ink so it reads as a reference line, not
-   a third data series; slightly wider than the bar so it stays visible when
-   spend covers it exactly. */
+.bdb-chart g.is-selected > .bdb-seg,
+.bdb-chart g.is-selected > .bdb-sav {
+  fill-opacity: 1;
+}
+
 .bdb-income-tick {
   stroke: var(--ink);
   stroke-width: 2;
   opacity: 0.75;
 }
 
-/* ---- saved-by-month (diverging) ----
-   A polarity job: POSITION above/below the $0 baseline carries the sign;
-   sage/coral only reinforce it and every reading surface (tooltip, aria,
-   direct label) says "saved"/"overspent" in words — never color alone.
-   Same recessive-fill + full-opacity-hairline recipe as .bdb-seg. */
-.bdb-sav {
-  stroke-width: 1;
-  transition: fill-opacity 0.2s ease;
-}
-
-.bdb-sav--pos {
-  fill: var(--sage);
-  stroke: var(--sage);
-  fill-opacity: 0.55;
-}
-
-.bdb-sav--neg {
-  fill: var(--accent);
-  stroke: var(--accent);
-  fill-opacity: 0.55;
-}
-
-.bdb-chart g.is-selected .bdb-sav,
-.bdb-chart g:hover .bdb-sav {
-  fill-opacity: 1;
-}
-
-/* Broke-even months: a bold tick on the baseline instead of an invisible
-   zero-height bar. */
+/* Broke even: a mark on the line instead of a bar with no height. */
 .bdb-sav-zero {
   stroke: var(--ink);
   stroke-width: 2;
@@ -468,39 +244,26 @@
   stroke-dasharray: 4 3;
 }
 
-.bdb-bar-label {
-  font-family: "IBM Plex Mono", monospace;
-  font-size: 11px;
-  font-weight: 600;
-  fill: var(--ink);
-  text-anchor: middle;
-}
-
 .bdb-tip {
   position: absolute;
-  transform: translate(-50%, -110%);
+  z-index: 2;
+  transform: translate(-50%, calc(-100% - 10px));
   display: flex;
   flex-direction: column;
-  gap: 1px;
-  padding: 8px 12px;
-  background: var(--ink);
-  color: var(--paper);
-  border-radius: 10px;
-  pointer-events: none;
+  gap: 2px;
+  padding: 9px 13px;
+  font-size: 0.8rem;
   white-space: nowrap;
-  z-index: 2;
+  color: var(--paper);
+  background: var(--ink);
+  border-radius: 10px;
   box-shadow: 0 8px 24px -8px rgba(0, 0, 0, 0.4);
+  pointer-events: none;
 }
 
 .bdb-tip strong {
   font-family: "Space Grotesk", sans-serif;
-  font-size: 0.95rem;
-}
-
-.bdb-tip span {
-  font-family: "IBM Plex Mono", monospace;
-  font-size: 0.68rem;
-  opacity: 0.75;
+  font-size: 0.98rem;
 }
 
 .bdb-tip-row {
@@ -509,58 +272,132 @@
   gap: 6px;
 }
 
-/* Line keys, not boxes — a short stroke of the series color. */
 .bdb-tip-key {
-  display: inline-block;
   width: 10px;
   height: 2px;
   border-radius: 1px;
-}
-
-.bdb-tip-key--card {
-  background: #6e93ff;
-}
-
-.bdb-tip-key--fixed {
-  background: #9db9ff;
-}
-
-.bdb-tip-key--income,
-.bdb-tip-key--saved,
-.bdb-tip-key--out {
   background: currentColor;
   opacity: 0.6;
 }
 
-/* ---- two-column lower grid ---- */
+.bdb-tip-key--card {
+  background: #6e93ff;
+  opacity: 1;
+}
+
+.bdb-tip-key--fixed {
+  background: #9db9ff;
+  opacity: 1;
+}
+
+/* The tooltip is dark in the light theme and the other way around. */
+[data-theme="dark"] .bdb-tip-key--card {
+  background: #2f6bff;
+}
+
+[data-theme="dark"] .bdb-tip-key--fixed {
+  background: #1741c9;
+}
+
+/* ---- per person ---- */
+.bdb-people {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 14px;
+}
+
+.bdb-person {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 16px;
+  font: inherit;
+  font-size: 0.88rem;
+  color: inherit;
+  text-align: left;
+  background: none;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  cursor: pointer;
+  transition: border-color 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.bdb-person:hover,
+.bdb-person.is-active {
+  border-color: var(--blue);
+}
+
+.bdb-person.is-active {
+  box-shadow: inset 0 0 0 1px var(--blue);
+}
+
+.bdb-person:focus-visible,
+.bdb-cat--btn:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+
+.bdb-person-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-family: "Space Grotesk", sans-serif;
+  font-weight: 600;
+  font-size: 1rem;
+}
+
+.bdb-person-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.bdb-person-row b {
+  font-family: "IBM Plex Mono", monospace;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.bdb-person-bar {
+  display: block;
+  height: 10px;
+}
+
+/* ---- lower half ---- */
 .bdb-grid2 {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
   gap: 20px;
 }
 
-@media (max-width: 840px) {
-  .bdb-grid2 {
-    grid-template-columns: 1fr;
-  }
+.bdb-grid2 > :only-child {
+  grid-column: 1 / -1;
 }
 
-/* ---- category breakdown ---- */
+.bdb-grid2:empty {
+  display: none;
+}
+
+/* ---- category and merchant rows ---- */
 .bdb-cats {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
 }
 
 .bdb-cat {
   display: grid;
-  grid-template-columns: minmax(100px, 150px) 1fr 64px 36px;
+  grid-template-columns: minmax(100px, 150px) 1fr auto 40px;
   align-items: center;
   gap: 10px;
+  min-height: 28px;
 }
 
 .bdb-cat-name {
-  font-size: 0.85rem;
+  min-width: 0;
+  font-size: 0.9rem;
   font-weight: 500;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -569,7 +406,6 @@
 
 .bdb-cat-name.is-muted {
   color: var(--ink-soft);
-  font-style: italic;
 }
 
 .bdb-cat-bar {
@@ -590,106 +426,88 @@
   opacity: 0.35;
 }
 
-.bdb-cat-value {
+.bdb-cat-value,
+.bdb-cat-pct,
+.bdb-drill-amount {
   font-family: "IBM Plex Mono", monospace;
-  font-size: 0.78rem;
+  font-size: 0.84rem;
   font-variant-numeric: tabular-nums;
   text-align: right;
+  white-space: nowrap;
 }
 
 .bdb-cat-pct {
-  font-family: "IBM Plex Mono", monospace;
-  font-size: 0.7rem;
+  font-size: 0.8rem;
   color: var(--ink-soft);
-  text-align: right;
 }
 
-/* ---- category drill-down ---- */
 .bdb-cat--btn {
-  width: 100%;
-  background: none;
-  border: none;
-  padding: 4px 6px;
-  margin: -4px -6px;
-  border-radius: 8px;
-  cursor: pointer;
-  text-align: left;
+  width: calc(100% + 16px);
+  margin: 0 -8px;
+  padding: 4px 8px;
   font: inherit;
   color: inherit;
-  transition: background 0.2s ease;
+  text-align: left;
+  background: none;
+  border: none;
+  border-radius: 8px;
+  cursor: pointer;
 }
 
 .bdb-cat--btn:hover,
 .bdb-cat--btn.is-open {
-  background: rgba(47, 107, 255, 0.06);
-}
-
-[data-theme="dark"] .bdb-cat--btn:hover,
-[data-theme="dark"] .bdb-cat--btn.is-open {
-  background: rgba(110, 147, 255, 0.1);
+  background: var(--tint);
 }
 
 .bdb-cat-caret {
   display: inline-block;
   width: 14px;
-  font-size: 0.68rem;
   color: var(--ink-soft);
+  transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  transform-origin: 3px 55%;
 }
 
+.is-open .bdb-cat-caret {
+  transform: rotate(90deg);
+}
+
+/* ---- the charges behind a category ---- */
 .bdb-drill {
-  margin: 6px 0 10px 14px;
-  padding: 8px 12px;
+  margin: 6px 0 12px 5px;
+  padding: 4px 0 6px 14px;
   border-left: 2px solid var(--line);
 }
 
 .bdb-drill-row {
   display: grid;
-  grid-template-columns: 68px 1fr auto;
-  gap: 10px;
+  grid-template-columns: 52px 1fr auto;
   align-items: baseline;
-  padding: 4px 0;
-  font-size: 0.82rem;
+  gap: 10px;
+  padding: 5px 0;
+  font-size: 0.88rem;
 }
 
-.bdb-drill-date {
-  font-family: "IBM Plex Mono", monospace;
-  font-size: 0.7rem;
+.bdb-drill-date,
+.bdb-drill em {
+  font-style: normal;
+  font-size: 0.8rem;
   color: var(--ink-soft);
   white-space: nowrap;
 }
 
 .bdb-drill-merchant {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
-.bdb-drill-amount {
-  font-family: "IBM Plex Mono", monospace;
-  font-size: 0.78rem;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-.bdb-drill-hint {
-  font-size: 0.8rem;
+.bdb-drill-row.is-excluded .bdb-drill-amount {
+  text-decoration: line-through;
   color: var(--ink-soft);
-  margin: 4px 0;
 }
 
-.bdb-drill-all {
-  font-family: "IBM Plex Mono", monospace;
-  font-size: 0.72rem;
-  letter-spacing: 0.04em;
-  color: var(--blue-deep);
-  background: none;
-  border: none;
-  padding: 6px 0 0;
-  cursor: pointer;
-}
-
-.bdb-drill-all:hover {
-  color: var(--blue);
+.bdb-drill .bud-link {
+  font-size: 0.88rem;
+  margin-top: 6px;
 }
 
 /* ---- budgets ---- */
@@ -697,38 +515,29 @@
   display: flex;
   flex-direction: column;
   gap: 16px;
-  margin-bottom: 16px;
+}
+
+.bdb-budgets:not(:empty) {
+  margin-bottom: 18px;
 }
 
 .bdb-budget-top {
   display: flex;
-  justify-content: space-between;
   align-items: baseline;
-  gap: 10px;
-  /* The edit row (input + Save + Remove) outgrows a 360px card — drop it
-     under the category name instead of squeezing the name to nothing. */
-  flex-wrap: wrap;
+  gap: 12px;
   margin-bottom: 6px;
 }
 
-.bdb-budget-nums {
-  font-family: "IBM Plex Mono", monospace;
-  font-size: 0.78rem;
-  font-variant-numeric: tabular-nums;
-  color: var(--ink-soft);
-  background: none;
-  border: none;
-  padding: 0;
-  cursor: pointer;
+.bdb-budget-top .bdb-cat-name {
+  flex: 1;
 }
 
-.bdb-budget-nums:hover {
-  color: var(--blue);
+.bdb-budget-top .bud-link {
+  font-size: 0.86rem;
 }
 
-/* Meter: track is a lighter step of the same blue ramp; the fill carries
-   state (blue in-budget, coral over) and over-state always ships with the
-   "▲ $X over budget" text below — never color alone. */
+/* The track is a light step of the same blue. Over the cap turns it coral, and
+   the line under it always says so in words. */
 .bdb-meter {
   height: 10px;
   border-radius: 5px;
@@ -741,11 +550,9 @@
 }
 
 .bdb-meter-fill {
-  display: block;
   height: 100%;
   background: var(--blue);
   border-radius: 0 5px 5px 0;
-  transition: width 0.5s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .bdb-meter-fill.is-over {
@@ -753,246 +560,82 @@
 }
 
 .bdb-over {
-  font-family: "IBM Plex Mono", monospace;
-  font-size: 0.72rem;
+  font-size: 0.84rem;
   color: var(--bad-text);
-  margin: 6px 0 0;
+  margin: 5px 0 0;
 }
 
-.bdb-budget-edit {
+.bdb-budget-form {
   display: flex;
-  gap: 6px;
-  align-items: center;
   flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px;
 }
 
-.bdb-budget-edit input,
-.bdb-budget-new input,
-.bdb-budget-new select {
-  font-family: "Inter", system-ui, sans-serif;
-  font-size: 0.85rem;
-  color: var(--ink);
-  background-color: #f5f7f1;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  padding: 7px 10px;
-  width: 110px;
-}
-
-.bdb-budget-new select {
+.bdb-budget-form > .bdd,
+.bdb-budget-form > .bud-input,
+.bdb-budget-form > .bud-field {
+  flex: 1 1 130px;
   width: auto;
 }
 
-.bdb-budget-new select option {
-  color: var(--ink);
-  background: #f5f7f1;
-}
-
-[data-theme="dark"] .bdb-budget-edit input,
-[data-theme="dark"] .bdb-budget-new input,
-[data-theme="dark"] .bdb-budget-new select {
-  background-color: #1d1f1a;
-}
-
-[data-theme="dark"] .bdb-budget-new select option {
-  background: #1d1f1a;
-}
-
-.bdb-budget-edit button {
-  font-family: "Space Grotesk", sans-serif;
-  font-size: 0.75rem;
-  font-weight: 600;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  background: none;
-  color: var(--ink-soft);
-  padding: 5px 10px;
-  cursor: pointer;
-}
-
-.bdb-budget-edit button:first-of-type {
-  color: #fff;
-  background: var(--blue);
-  border: none;
-}
-
-.bdb-budget-new {
-  display: flex;
-  gap: 8px;
-  flex-wrap: wrap;
-  align-items: center;
-}
-
-.bdb-planned {
-  font-family: "IBM Plex Mono", monospace;
-  font-size: 0.72rem;
-  line-height: 1.6;
-  color: var(--ink-soft);
-  border-top: 1px solid var(--line);
-  padding-top: 12px;
-  margin: 14px 0 0;
-}
-
-/* ---- insights ---- */
-.bdb-insight-block {
-  margin-bottom: 16px;
-}
-
-.bdb-insight-block:last-child {
-  margin-bottom: 0;
-}
-
-.bdb-insight-h {
-  font-family: "IBM Plex Mono", monospace;
-  font-size: 0.68rem;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  color: var(--ink-soft);
-  margin: 0 0 8px;
-}
-
-.bdb-insight-row {
-  font-family: "IBM Plex Mono", monospace;
-  font-size: 0.82rem;
-  margin: 0 0 6px;
-}
-
-.bdb-insight-row.is-bad {
-  color: var(--bad-text);
-}
-
-/* ---- per person ----
-   One tile per member, side by side — the at-a-glance you-vs-them the scope
-   pills switch between. The whole tile is a button: tapping focuses the
-   dashboard on that person (tapping again returns to household). */
-.bdb-people {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-  gap: 14px;
-  margin-top: 4px;
-}
-
-.bdb-person {
+/* ---- worth a look ---- */
+.bdb-look {
   display: flex;
   flex-direction: column;
-  gap: 7px;
-  padding: 14px 16px;
-  font: inherit;
-  color: inherit;
-  text-align: left;
-  background: none;
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  cursor: pointer;
-  transition: border-color 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+  gap: 22px;
 }
 
-.bdb-person:hover {
-  border-color: var(--blue);
-}
-
-.bdb-person.is-active {
-  border-color: var(--blue);
-  box-shadow: inset 0 0 0 1px var(--blue);
-}
-
-.bdb-person-head {
+.bdb-look-row {
   display: flex;
   align-items: center;
   gap: 10px;
-  margin-bottom: 2px;
+  min-height: 40px;
+  margin: 0;
+  font-size: 0.9rem;
+  border-bottom: 1px solid var(--line);
 }
 
-.bdb-person-ava {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 30px;
-  height: 30px;
-  border-radius: 50%;
-  background: linear-gradient(135deg, var(--blue), var(--sage));
-  color: #fff;
-  font-family: "Space Grotesk", sans-serif;
-  font-size: 0.72rem;
-  font-weight: 700;
-  flex: none;
+.bdb-look-row:last-child {
+  border-bottom: none;
 }
 
-.bdb-person-name {
-  font-family: "Space Grotesk", sans-serif;
-  font-weight: 600;
-  font-size: 0.98rem;
+.bdb-look-row b,
+.bdb-look-row .bdb-cat-value {
+  margin-left: auto;
+  font-weight: 500;
 }
 
-.bdb-person-row {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 10px;
+.bdb-look-row .bud-btn {
+  margin: 6px 0;
 }
 
-.bdb-person-k {
-  font-family: "IBM Plex Mono", monospace;
-  font-size: 0.64rem;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  color: var(--ink-soft);
+/* ---- smaller screens ---- */
+@media (max-width: 840px) {
+  .bdb-grid2 {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
-.bdb-person-v {
-  font-family: "IBM Plex Mono", monospace;
-  font-size: 0.85rem;
-  font-variant-numeric: tabular-nums;
-}
-
-.bdb-person-v.is-good {
-  color: var(--good-text);
-}
-
-.bdb-person-v.is-bad {
-  color: var(--bad-text);
-}
-
-/* Shared-scale money-out bar (same mark as the category rows). */
-.bdb-person-bar {
-  display: block;
-  height: 10px;
-  margin: -2px 0 2px;
-}
-
-.bdb-people-note {
-  font-size: 0.74rem;
-  line-height: 1.6;
-  color: var(--ink-soft);
-  margin: 12px 0 0;
-}
-
-/* ---- mobile ---- */
-
-/* Touch ergonomics: ~40px targets on everything tappable. (The 16px input
-   clamp that stops iOS focus-zoom lives on the .bud shell.) */
 @media (max-width: 768px) {
-  .bdb-toggle-btn,
-  .bdb-period-select {
-    min-height: 40px;
-  }
-  .bdb-chip--small,
-  .bdb-budget-edit button {
-    min-height: 36px;
-  }
-  /* Text-only buttons: grow the hit area without moving the layout. */
-  .bdb-budget-nums {
-    padding: 10px 0;
-    margin: -10px 0;
-  }
-  .bdb-drill-all {
-    padding: 10px 0;
+  .bdb-cat--btn {
+    min-height: 42px;
   }
 }
 
-/* Category / merchant rows: at phone width the fixed columns leave the bar —
-   the actual visualization — a ~36px sliver. Give it its own full row. */
+/* Two tiles a row on a phone, and the bars get a line of their own: squeezed
+   between the columns they'd be a sliver. */
 @media (max-width: 480px) {
+  .bdb-tiles {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .bdb-tile {
+    padding: 14px;
+  }
+  .bdb-tile-value {
+    font-size: 1.5rem;
+  }
   .bdb-cat {
     grid-template-columns: 1fr auto auto;
     grid-template-areas:
@@ -1014,83 +657,12 @@
   }
 }
 
-.bdb-insight-row.is-good {
-  color: var(--good-text);
-}
-
-.bdb-sub-row {
-  display: grid;
-  grid-template-columns: 1fr auto auto;
-  gap: 10px;
-  align-items: center;
-  padding: 7px 0;
-  border-top: 1px solid var(--line);
-}
-
-.bdb-sub-row:first-of-type {
-  border-top: none;
-}
-
-.bdb-sub-name {
-  font-size: 0.88rem;
-  font-weight: 500;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-/* ---- shared chip button ---- */
-.bdb-chip {
-  font-family: "Space Grotesk", sans-serif;
-  font-weight: 600;
-  font-size: 0.78rem;
-  color: #fff;
-  background: var(--blue);
-  border: none;
-  border-radius: 999px;
-  padding: 7px 14px;
-  cursor: pointer;
-  transition: background 0.25s cubic-bezier(0.16, 1, 0.3, 1);
-}
-
-.bdb-chip:hover:not(:disabled) {
-  background: var(--blue-deep);
-}
-
-.bdb-chip:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
-
-.bdb-chip--small {
-  font-size: 0.72rem;
-  padding: 5px 11px;
-}
-
 @media (prefers-reduced-motion: reduce) {
-  .bdb-meter-fill {
-    transition: none;
-  }
+  .bdb,
   .bdb-seg,
-  .bdb-sav {
+  .bdb-sav,
+  .bdb-person,
+  .bdb-cat-caret {
     transition: none;
   }
-  .bdb-person {
-    transition: none;
-  }
-}
-
-/* ---- drill rows: excluded / split ---- */
-.bdb-drill-row.is-excluded .bdb-drill-amount,
-.bdb-drill-row.is-excluded .bdb-drill-merchant {
-  text-decoration: line-through;
-  color: var(--ink-soft);
-}
-
-.bdb-drill-flag {
-  font-family: "IBM Plex Mono", monospace;
-  font-style: normal;
-  font-size: 0.66rem;
-  letter-spacing: 0.06em;
-  color: var(--ink-soft);
 }

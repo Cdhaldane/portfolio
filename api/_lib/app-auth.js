@@ -8,7 +8,9 @@
 //    HttpOnly cookie (page scripts can't read it); the database keeps only its
 //    SHA-256, so a copy of the database can't be used to sign in.
 //  - Being in app_users is not enough: `apps` names the tools a person may
-//    open. Empty = none, so a new row lets nobody in by accident.
+//    open. Empty = none, so a new row lets nobody in by accident. "admin" is
+//    one of them: it opens the page that invites and manages people. Only
+//    scripts/app-users.js can hand that one out.
 //  - A forgotten (or first) password is set with a short code sent by email.
 //    A code, not a link: a link would open in the browser instead of the
 //    installed app, and would sit in the address bar and the page analytics.
@@ -23,6 +25,7 @@ const { newInviteCode, normalizeInviteCode } = require("./budget-invite");
 const COOKIE = "ch_session";
 const SESSION_DAYS = 30;
 const CODE_MINUTES = 30;
+const ADMIN = "admin";
 const SCRYPT = { N: 65536, r: 8, p: 1, keylen: 64, maxmem: 160 * 1024 * 1024 };
 
 // ---------------------------------------------------------------------------
@@ -237,10 +240,19 @@ async function requireUser(req, { app = "budgetter", sql: given } = {}) {
   const user = await currentUser(req, requireSql(given));
   if (!user) throw signedOut();
   if (!(user.apps || []).includes(app)) {
-    throw new HttpError(403, { error: "This account can't open Budgetter.", code: "no_access" });
+    const error = app === ADMIN ? "Only the admin can do that." : "This account can't open Budgetter.";
+    throw new HttpError(403, { error, code: "no_access" });
   }
   return { userId: user.id, user };
 }
+
+/** What the page may know about the person signed in. */
+const publicUser = (u) => ({
+  id: u.id,
+  name: u.name,
+  email: u.email,
+  isAdmin: (u.apps || []).includes(ADMIN),
+});
 
 /** The visitor's address as Vercel reports it (only ever a rate-limit key). */
 const clientIp = (req) =>
@@ -262,7 +274,7 @@ async function rateLimit(sql, key, max, windowSeconds, message = "Too many tries
 const clearRate = (sql, key) => sql`DELETE FROM app_rate WHERE key = ${key}`;
 
 // ---------------------------------------------------------------------------
-// Emailed codes (first password, forgotten password)
+// Emailed codes (first password, forgotten password, invitation)
 
 // Bound to the person, so one person's code is never a way in for another.
 const hashCode = (userId, code) => {
@@ -272,13 +284,13 @@ const hashCode = (userId, code) => {
 };
 
 /** A fresh code for this person; earlier unused ones stop working. */
-async function issueCode(sql, userId) {
+async function issueCode(sql, userId, minutes = CODE_MINUTES) {
   const code = newInviteCode();
   await sql.transaction([
     sql`DELETE FROM app_user_codes WHERE user_id = ${userId}`,
     sql`
       INSERT INTO app_user_codes (user_id, code_hash, expires_at)
-      VALUES (${userId}, ${hashCode(userId, code)}, now() + make_interval(mins => ${CODE_MINUTES}))`,
+      VALUES (${userId}, ${hashCode(userId, code)}, now() + make_interval(mins => ${minutes}))`,
   ]);
   return code;
 }
@@ -296,6 +308,7 @@ async function useCode(sql, userId, code) {
 }
 
 module.exports = {
+  ADMIN,
   CODE_MINUTES,
   COOKIE,
   HttpError,
@@ -312,6 +325,7 @@ module.exports = {
   isEmail,
   issueCode,
   passwordProblem,
+  publicUser,
   rateLimit,
   readCookie,
   requireSql,

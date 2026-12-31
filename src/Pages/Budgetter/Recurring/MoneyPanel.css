@@ -1,0 +1,83 @@
+/* Income & bills tab (.mon-*). The shared pieces are in ../ui.css. */
+
+.mon-total {
+  margin-left: 8px;
+  font-weight: 400;
+  font-size: 0.95rem;
+  color: var(--ink-soft);
+}
+
+.mon-h3 {
+  font-family: "Space Grotesk", sans-serif;
+  font-weight: 600;
+  font-size: 0.92rem;
+  color: var(--ink-soft);
+  margin: 20px 0 2px;
+}
+
+.mon-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.mon-list li {
+  border-bottom: 1px solid var(--line);
+}
+
+.mon-list li:last-child {
+  border-bottom: none;
+}
+
+.mon-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 60px;
+  padding: 10px 0;
+}
+
+.mon-what {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  overflow-wrap: anywhere;
+}
+
+.mon-what strong {
+  font-weight: 500;
+  font-size: 0.96rem;
+}
+
+.mon-what span {
+  font-size: 0.85rem;
+  line-height: 1.45;
+  color: var(--ink-soft);
+}
+
+.mon-list--ended .mon-what strong,
+.mon-list--ended .mon-amount {
+  color: var(--ink-soft);
+}
+
+.mon-amount {
+  font-family: "IBM Plex Mono", monospace;
+  font-size: 0.92rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.mon-form {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 14px;
+  padding: 16px 0 20px;
+}
+
+.mon-form .bud-fields,
+.mon-form .bud-actions {
+  width: 100%;
+}

@@ -2,10 +2,12 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { CATEGORIES } from "../categories";
 import { niceMax, topRoundedBar, bottomRoundedBar } from "../chart";
 import {
+  fmtDay,
   fmtMoney,
   fmtMoneyExact,
   monthShort,
   monthLong,
+  monthsIn,
   addMonths,
   fixedForMonth,
   incomeForMonth,
@@ -13,37 +15,27 @@ import {
 } from "../format";
 import { activeMembers, memberLabel, memberInitials, rowsFor } from "../members";
 import Dropdown from "../Dropdown";
+import PeriodChart from "./PeriodChart";
 import "./SpendingDashboard.css";
 
 /*
- * Spending dashboard — card spending from uploaded statements PLUS the
- * bills and income managed in the Income & bills tab, overlaid per month.
+ * Spending dashboard: what the uploaded statements say PLUS the bills and
+ * income from the Income & bills tab, month by month.
  *
- * In a shared household everything on this page answers for ONE scope at a
- * time — the whole household or a single member — driven by the pills in
- * the controls row. A member's numbers are real, not estimates: their cards'
- * charges plus an even 1/N share of joint accounts, their own bills plus the
- * same share of shared bills, and their own income sources. Budgets are the one deliberate exception (a household
- * cap tracked against one person would under-report) and say so with a chip.
+ * Everything on this page answers for two choices at the top: whose money (the
+ * household, or one member) and which month or year. A member's numbers are
+ * real, not estimates: their own accounts plus an even 1/N share of joint
+ * ones, their own bills plus the same share of shared bills, and their own
+ * income. Budgets are the one exception: a household cap tracked against one
+ * person would under-report, so that card says it's the whole household.
  *
- * Chart design per the dataviz method: spending is a magnitude job, so the
- * palette is the blue ramp only — card spend in --blue, fixed costs in
- * --blue-deep (two steps of one ramp, separated by lightness and a 2px
- * surface gap, with a legend because there are now two series). The saved
- * chart is a polarity job: diverging bars around a $0 baseline where the
- * POSITION carries the sign and sage/coral only reinforce it, always beside
- * signed words.
- *
- * Receives fetchJson(path, options) from the parent, so the dev-only preview
- * route can render it with mock data.
+ * The charts: spending is a magnitude, so it uses one blue ramp (--blue on
+ * --blue-deep, told apart by lightness and a 2px gap, with a legend). Saved is
+ * a polarity: the POSITION around $0 carries the sign, and sage or coral only
+ * repeat it, always beside words.
  */
 
-const VBW = 720;
-const VBH = 240;
-const PAD = { l: 48, r: 10, t: 22, b: 28 };
-const SEG_GAP = 2; // surface gap between stacked segments, in viewBox px
-const SAV_VBH = 190; // saved-by-month chart height (same width contract)
-const SAV_PAD = { l: 48, r: 10, t: 22, b: 26 };
+const SEG_GAP = 2; // between stacked segments, in px
 
 const titleCase = (s) =>
   s.toLowerCase().replace(/\b[a-z]/g, (c) => c.toUpperCase());
@@ -71,6 +63,8 @@ const SpendingDashboard = ({
   onMutate,
   fetchJson,
   onOpenTransactions,
+  onOpenUpload,
+  onOpenMonthly,
   shared,
   youUserId,
   members,
@@ -115,8 +109,6 @@ const SpendingDashboard = ({
       )
     : null;
   const [selected, setSelected] = useState(null);
-  const [tip, setTip] = useState(null);
-  const [savTip, setSavTip] = useState(null);
   const [catBusy, setCatBusy] = useState(false);
   const [sortNote, setSortNote] = useState("");
   const [trackBusy, setTrackBusy] = useState(null);
@@ -135,7 +127,7 @@ const SpendingDashboard = ({
     const { res, data: body } = await fetchJson("/api/budget/summary");
     setBusy(false);
     if (!res.ok || !body) {
-      setError(body?.error || "Couldn't load the summary — try again.");
+      setError(body?.error || "Couldn't load your spending.");
       return;
     }
     setData(body);
@@ -147,7 +139,6 @@ const SpendingDashboard = ({
 
   const recurring = useMemo(() => data?.recurring || [], [data]);
   const income = useMemo(() => data?.income || [], [data]);
-  const hasIncome = income.length > 0;
 
   // The active scope's bills and income. A member's bills are the ones they
   // own in full plus an even 1/N share of shared (unowned) bills — marked
@@ -168,7 +159,6 @@ const SpendingDashboard = ({
     () => (scopeMember ? income.filter((s) => s.member_user_id === scopeMember) : income),
     [income, scopeMember]
   );
-  const hasScopedIncome = scopedIncome.length > 0;
 
   // Two parallel indexes: monthIndexAll is ALWAYS the whole household — the
   // budgets card reads it, and it anchors the month window so the chart's
@@ -210,111 +200,47 @@ const SpendingDashboard = ({
   const monthKeys = useMemo(() => [...monthIndexAll.keys()].sort(), [monthIndexAll]);
   const latestMonth = monthKeys[monthKeys.length - 1] || null;
 
-  const fixedForYear = useCallback(
-    (year) => {
-      let sum = 0;
-      for (let m = 1; m <= 12; m++) {
-        const key = `${year}-${String(m).padStart(2, "0")}`;
-        if (latestMonth && key > latestMonth) break;
-        sum += fixedForMonth(scopedRecurring, key);
-      }
-      return sum;
-    },
-    [scopedRecurring, latestMonth]
-  );
-
-  const incomeForYear = useCallback(
-    (year) => {
-      let sum = 0;
-      for (let m = 1; m <= 12; m++) {
-        const key = `${year}-${String(m).padStart(2, "0")}`;
-        if (latestMonth && key > latestMonth) break;
-        sum += incomeForMonth(scopedIncome, key);
-      }
-      return sum;
-    },
-    [scopedIncome, latestMonth]
-  );
-
-  // Bar series: last 12 calendar months (gaps zero-filled) or one per year.
-  // Each band carries card + fixed separately for the stacked render.
-  const series = useMemo(() => {
-    if (!latestMonth) return [];
-    if (granularity === "months") {
-      const floor = addMonths(latestMonth, -11);
-      const start = monthKeys[0] > floor ? monthKeys[0] : floor;
-      const out = [];
-      let key = start;
-      while (key <= latestMonth) {
-        const entry = monthIndex.get(key);
-        const card = entry?.card || 0;
-        const fixed = fixedForMonth(scopedRecurring, key);
-        const monthIncome = incomeForMonth(scopedIncome, key);
-        out.push({
-          key,
-          label: monthShort(key),
-          longLabel: monthLong(key),
-          card,
-          fixed,
-          total: card + fixed,
-          income: monthIncome,
-          saved: monthIncome > 0 ? monthIncome - (card + fixed) : null,
-          txCount: entry?.txCount || 0,
-        });
-        key = addMonths(key, 1);
-      }
-      return out;
-    }
-    // Years anchor on the HOUSEHOLD month keys (like the months window does)
-    // so a member scope with no card rows in a year still charts their bills
-    // and income — and the series can never come back empty, which would
-    // trip the "no data" early return and unmount every control.
-    const byYear = new Map();
-    for (const k of monthKeys) {
-      const year = k.slice(0, 4);
-      if (!byYear.has(year)) byYear.set(year, { card: 0, txCount: 0 });
-    }
-    for (const [key, entry] of monthIndex) {
-      const y = byYear.get(key.slice(0, 4));
-      if (!y) continue;
-      y.card += entry.card;
-      y.txCount += entry.txCount;
-    }
-    return [...byYear.entries()]
-      .sort(([a], [b]) => (a < b ? -1 : 1))
-      .map(([year, v]) => {
-        const fixed = fixedForYear(year);
-        const yearIncome = incomeForYear(year);
-        return {
-          key: year,
-          label: year,
-          longLabel: year,
-          card: v.card,
-          fixed,
-          total: v.card + fixed,
-          income: yearIncome,
-          saved: yearIncome > 0 ? yearIncome - (v.card + fixed) : null,
-          txCount: v.txCount,
-        };
-      });
-  }, [granularity, latestMonth, monthKeys, monthIndex, scopedRecurring, scopedIncome, fixedForYear, incomeForYear]);
-
-  // Every period selectable in the dropdown — newest first. Months run the
-  // full calendar range from the first data month, NOT just the chart's
-  // 12-month window, so older statements stay reachable.
+  // Every month or year there is to pick, newest first. The charts show the
+  // last twelve; older ones are still in the list.
   const periodOptions = useMemo(() => {
     if (!latestMonth) return [];
-    if (granularity === "months") {
-      const out = [];
-      let key = monthKeys[0];
-      while (key <= latestMonth) {
-        out.push(key);
-        key = addMonths(key, 1);
-      }
-      return out.reverse();
+    if (granularity === "years") {
+      return [...new Set(monthKeys.map((k) => k.slice(0, 4)))].sort().reverse();
     }
-    return [...new Set(monthKeys.map((k) => k.slice(0, 4)))].sort().reverse();
+    const out = [];
+    for (let key = latestMonth; key >= monthKeys[0]; key = addMonths(key, -1)) out.push(key);
+    return out;
   }, [granularity, monthKeys, latestMonth]);
+
+  // One period's numbers in the active scope.
+  const entryFor = useCallback(
+    (period) => {
+      const sum = { card: 0, fixed: 0, income: 0, txCount: 0 };
+      for (const key of monthsIn(period, latestMonth)) {
+        const entry = monthIndex.get(key);
+        sum.card += entry?.card || 0;
+        sum.txCount += entry?.txCount || 0;
+        sum.fixed += fixedForMonth(scopedRecurring, key);
+        sum.income += incomeForMonth(scopedIncome, key);
+      }
+      const total = sum.card + sum.fixed;
+      const isMonth = period.length === 7;
+      return {
+        ...sum,
+        key: period,
+        label: isMonth ? monthShort(period) : period,
+        longLabel: isMonth ? monthLong(period) : period,
+        total,
+        saved: sum.income > 0 ? sum.income - total : null,
+      };
+    },
+    [latestMonth, monthIndex, scopedRecurring, scopedIncome]
+  );
+
+  const series = useMemo(
+    () => periodOptions.slice(0, granularity === "months" ? 12 : undefined).reverse().map(entryFor),
+    [periodOptions, granularity, entryFor]
+  );
 
   useEffect(() => {
     if (!periodOptions.length) return;
@@ -360,52 +286,22 @@ const SpendingDashboard = ({
   // scoped list already carries their share of shared bills (_share).
   const drillFixedItems = useMemo(() => {
     if (!drill || !selected) return [];
-    const isMonth = selected.length === 7;
     return scopedRecurring
-      .map((item) => {
-        if (item.category !== drill.category || item.on_card) return null;
-        if (isMonth) {
-          return recurringActiveIn(item, selected) ? { ...item, monthsActive: 1 } : null;
-        }
-        let n = 0;
-        for (let m = 1; m <= 12; m++) {
-          const key = `${selected}-${String(m).padStart(2, "0")}`;
-          if (latestMonth && key > latestMonth) break;
-          if (recurringActiveIn(item, key)) n++;
-        }
-        return n > 0 ? { ...item, monthsActive: n } : null;
-      })
-      .filter(Boolean);
+      .filter((item) => item.category === drill.category && !item.on_card)
+      .map((item) => ({
+        ...item,
+        monthsActive: monthsIn(selected, latestMonth).filter((key) => recurringActiveIn(item, key)).length,
+      }))
+      .filter((item) => item.monthsActive > 0);
   }, [drill, selected, scopedRecurring, latestMonth]);
 
-  // The selected period's numbers. Usually straight out of the chart series,
-  // but a month picked from the dropdown can predate the charted window —
-  // synthesize the same shape from the raw month index so every card still
-  // has its data. (Years are always all in the series.)
-  const selectedEntry = useMemo(() => {
-    const inSeries = series.find((s) => s.key === selected);
-    if (inSeries) return inSeries;
-    if (!selected || selected.length !== 7) return null;
-    const entry = monthIndex.get(selected);
-    const card = entry?.card || 0;
-    const fixed = fixedForMonth(scopedRecurring, selected);
-    const monthIncome = incomeForMonth(scopedIncome, selected);
-    return {
-      key: selected,
-      label: monthShort(selected),
-      longLabel: monthLong(selected),
-      card,
-      fixed,
-      total: card + fixed,
-      income: monthIncome,
-      saved: monthIncome > 0 ? monthIncome - (card + fixed) : null,
-      txCount: entry?.txCount || 0,
-    };
-  }, [series, selected, monthIndex, scopedRecurring, scopedIncome]);
-  const hasFixed = recurring.length > 0;
-  // Whether the ACTIVE scope has fixed segments / income ticks to draw.
-  const chartHasFixed = scopedRecurring.length > 0;
-  const chartHasIncome = hasScopedIncome;
+  const selectedEntry = useMemo(() => (selected ? entryFor(selected) : null), [selected, entryFor]);
+  // The month or year before it, when there is one to compare with.
+  const before = useMemo(() => {
+    if (!selected) return null;
+    const key = selected.length === 7 ? addMonths(selected, -1) : String(Number(selected) - 1);
+    return periodOptions.includes(key) ? entryFor(key) : null;
+  }, [selected, periodOptions, entryFor]);
 
   // Card + fixed spending by category for a period, from a given month
   // index and recurring list — the scoped analytics and the always-household
@@ -413,25 +309,13 @@ const SpendingDashboard = ({
   const categoryTotalsFor = useCallback(
     (periodKey, index, recurringList) => {
       const sums = new Map();
+      const add = (category, cents) => sums.set(category, (sums.get(category) || 0) + cents);
       if (!periodKey) return sums;
-      const isMonth = periodKey.length === 7;
-      for (const [monthKey, entry] of index) {
-        const inPeriod = isMonth ? monthKey === periodKey : monthKey.startsWith(periodKey);
-        if (!inPeriod) continue;
-        for (const [cat, cents] of entry.byCategory) {
-          sums.set(cat, (sums.get(cat) || 0) + cents);
-        }
-      }
-      const monthsInPeriod = isMonth
-        ? [periodKey]
-        : Array.from({ length: 12 }, (_, i) => `${periodKey}-${String(i + 1).padStart(2, "0")}`)
-            .filter((k) => !latestMonth || k <= latestMonth);
-      for (const item of recurringList) {
-        if (item.on_card) continue; // real charges already in card data
-        for (const mk of monthsInPeriod) {
-          if (recurringActiveIn(item, mk)) {
-            sums.set(item.category, (sums.get(item.category) || 0) + item.amount_cents);
-          }
+      for (const key of monthsIn(periodKey, latestMonth)) {
+        for (const [category, cents] of index.get(key)?.byCategory || []) add(category, cents);
+        for (const item of recurringList) {
+          // On a card: its real charges are already in the statements.
+          if (!item.on_card && recurringActiveIn(item, key)) add(item.category, item.amount_cents);
         }
       }
       return sums;
@@ -492,26 +376,19 @@ const SpendingDashboard = ({
 
   // Month-over-month category movers (months mode only).
   const movers = useMemo(() => {
-    if (granularity !== "months" || !selected) return [];
-    const prevKey = addMonths(selected, -1);
-    if (!monthIndex.has(prevKey) && fixedForMonth(scopedRecurring, prevKey) === 0) return [];
+    if (granularity !== "months" || !before) return [];
     const cur = mergedByCategory(selected);
-    const prev = mergedByCategory(prevKey);
-    const cats = new Set([...cur.keys(), ...prev.keys()]);
-    return [...cats]
-      .map((cat) => ({
-        category: cat,
-        delta: (cur.get(cat) || 0) - (prev.get(cat) || 0),
-        prevLabel: monthShort(prevKey),
-      }))
+    const prev = mergedByCategory(before.key);
+    return [...new Set([...cur.keys(), ...prev.keys()])]
+      .map((category) => ({ category, delta: (cur.get(category) || 0) - (prev.get(category) || 0) }))
       .filter((m) => Math.abs(m.delta) >= 500)
       .sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta))
       .slice(0, 3);
-  }, [granularity, selected, monthIndex, scopedRecurring, mergedByCategory]);
+  }, [granularity, selected, before, mergedByCategory]);
 
   // Subscription detector: merchant charged EXACTLY ONCE per month in >=2
   // of the last 3 data months, with stable amounts, and not already tracked
-  // in Monthly payments. The once-per-month requirement is what separates a
+  // under Bills. The once-per-month requirement is what separates a
   // Netflix from a grocery store — stable monthly grocery totals are a
   // habit, not a subscription.
   const detectedSubs = useMemo(() => {
@@ -609,80 +486,6 @@ const SpendingDashboard = ({
     }
   };
 
-  // KPI tiles — every number answers for the active scope: a member's tiles
-  // use their cards, their bills (incl. their share of shared ones), and
-  // their own income, so "saved" is real per-person math, not an estimate.
-  const tiles = useMemo(() => {
-    if (!latestMonth) return null;
-    const totalFor = (key) =>
-      (monthIndex.get(key)?.card || 0) + fixedForMonth(scopedRecurring, key);
-    const savedFor = (key) => {
-      const inc = incomeForMonth(scopedIncome, key);
-      if (inc <= 0) return null;
-      return inc - totalFor(key);
-    };
-    const prevKey = addMonths(latestMonth, -1);
-    const hasPrev =
-      monthIndex.has(prevKey) || fixedForMonth(scopedRecurring, prevKey) > 0;
-    const floor = addMonths(latestMonth, -11);
-    const start = monthKeys[0] > floor ? monthKeys[0] : floor;
-    const spark = [];
-    let windowSaved = 0;
-    let windowSavedMonths = 0;
-    let k = start;
-    while (k <= latestMonth) {
-      spark.push(totalFor(k));
-      const s = savedFor(k);
-      if (s != null) {
-        windowSaved += s;
-        windowSavedMonths += 1;
-      }
-      k = addMonths(k, 1);
-    }
-    const latestIncome = incomeForMonth(scopedIncome, latestMonth);
-    const latestSaved = savedFor(latestMonth);
-    const prevSaved = hasPrev ? savedFor(prevKey) : null;
-    return {
-      latestKey: latestMonth,
-      latestTotal: totalFor(latestMonth),
-      delta: hasPrev ? totalFor(latestMonth) - totalFor(prevKey) : null,
-      prevLabel: hasPrev ? monthShort(prevKey) : null,
-      fixedNow: fixedForMonth(scopedRecurring, latestMonth),
-      avg: spark.length
-        ? Math.round(spark.reduce((a, b) => a + b, 0) / spark.length)
-        : 0,
-      spark,
-      // savings story (only when the scope has income configured)
-      latestIncome,
-      latestSaved,
-      savedRate:
-        latestSaved != null && latestIncome > 0
-          ? Math.round((latestSaved / latestIncome) * 100)
-          : null,
-      savedDelta:
-        latestSaved != null && prevSaved != null ? latestSaved - prevSaved : null,
-      windowSaved,
-      windowSavedMonths,
-    };
-  }, [latestMonth, monthIndex, monthKeys, scopedRecurring, scopedIncome]);
-
-  // Savings for the SELECTED period, for the insights card — same
-  // scope-true definition as the tile, month or year.
-  const selectedSavings = useMemo(() => {
-    if (!selected) return null;
-    const keys =
-      selected.length === 7
-        ? [selected]
-        : Array.from({ length: 12 }, (_, i) => `${selected}-${String(i + 1).padStart(2, "0")}`)
-            .filter((k) => !latestMonth || k <= latestMonth);
-    const inc = keys.reduce((s, k) => s + incomeForMonth(scopedIncome, k), 0);
-    if (inc <= 0) return null;
-    const out = keys.reduce(
-      (s, k) => s + (monthIndex.get(k)?.card || 0) + fixedForMonth(scopedRecurring, k),
-      0
-    );
-    return { income: inc, saved: inc - out };
-  }, [selected, latestMonth, scopedIncome, monthIndex, scopedRecurring]);
 
   // Per-person comparison for the selected period — always BOTH members,
   // whatever scope is active (it's the side-by-side the scope pills switch
@@ -690,11 +493,7 @@ const SpendingDashboard = ({
   // share of shared; income by owner.
   const peopleStats = useMemo(() => {
     if (!shared || !selected || memberList.length < 2) return [];
-    const keys =
-      selected.length === 7
-        ? [selected]
-        : Array.from({ length: 12 }, (_, i) => `${selected}-${String(i + 1).padStart(2, "0")}`)
-            .filter((k) => !latestMonth || k <= latestMonth);
+    const keys = monthsIn(selected, latestMonth);
     // member userId -> their months, joint accounts shared out like the scope does
     const cardBy = new Map(
       memberList.map((m) => [
@@ -734,212 +533,73 @@ const SpendingDashboard = ({
 
   // ----- render -----
 
-  if (!data && busy) {
-    return <p className="bdb-loading">Loading the dashboard…</p>;
-  }
-  if (error && !data) {
-    return (
-      <div className="bdb-empty">
+  if (!data) {
+    return error ? (
+      <div className="bud-empty">
         <p>{error}</p>
-        <button type="button" className="bdb-chip" onClick={load}>
-          Retry
+        <button type="button" className="bud-btn" onClick={load}>
+          Try again
         </button>
       </div>
-    );
-  }
-  if (data && data.configured === false) {
-    return (
-      <div className="bdb-empty">
-        <p>The database isn't configured yet — nothing to chart.</p>
-      </div>
+    ) : (
+      <p className="bud-empty">Loading…</p>
     );
   }
   if (!series.length) {
     return (
-      <div className="bdb-empty">
-        <p>No spending data yet. Upload a statement and the dashboard lights up.</p>
+      <div className="bud-empty">
+        <p>Add your first statements and this page fills itself in.</p>
+        <button type="button" className="bud-btn bud-btn--main bud-btn--big" onClick={onOpenUpload}>
+          Upload statements
+        </button>
       </div>
     );
   }
 
-  const plotW = VBW - PAD.l - PAD.r;
-  const plotH = VBH - PAD.t - PAD.b;
-  const bandW = plotW / series.length;
-  const barW = Math.min(24, bandW * 0.55);
-  // The scale must accommodate the income benchmark ticks, not just spend.
-  const yMax = niceMax(
-    Math.max(...series.map((s) => Math.max(s.total, s.income || 0)))
-  );
-  const heightFor = (cents) => (cents / yMax) * plotH;
-  const baseY = PAD.t + plotH;
+  const now = selectedEntry || series[series.length - 1];
+  const change = before && before.total > 0 ? now.total - before.total : null;
+  const average = Math.round(series.reduce((sum, s) => sum + s.total, 0) / series.length);
+  const per = granularity === "months" ? "month" : "year";
+  const whose = !personal ? "" : scopeMember === youUserId ? "Your " : `${scopeLabel}'s `;
+  const titled = (text) => (whose ? whose + text : text[0].toUpperCase() + text.slice(1));
 
-  // Saved-by-month chart: diverging bars around a $0 baseline. One linear
-  // scale spans the nice-rounded extremes on each side, so a dollar is the
-  // same height above and below zero; the baseline sits wherever that puts
-  // it. Same horizontal geometry as chart 1 — the months line up.
-  const savPlotH = SAV_VBH - SAV_PAD.t - SAV_PAD.b;
-  const savedVals = series.map((s) => s.saved ?? 0);
-  const savHiRaw = Math.max(0, ...savedVals);
-  const savLoRaw = Math.max(0, ...savedVals.map((v) => -v));
-  const savHi = savHiRaw > 0 ? niceMax(savHiRaw) : 0;
-  const savLo = savLoRaw > 0 ? niceMax(savLoRaw) : 0;
-  const savRange = savHi + savLo || 100;
-  const savScale = savPlotH / savRange;
-  const savZeroY = SAV_PAD.t + savHi * savScale;
-  const savedMonths = series.filter((s) => s.saved != null).length;
+  const chartHasFixed = scopedRecurring.length > 0;
+  const chartHasIncome = series.some((s) => s.income > 0);
+  const spendHigh = niceMax(Math.max(...series.map((s) => Math.max(s.total, s.income))));
+  // Saved and overspent share one scale, so a dollar is as tall above zero as below.
+  const mostSaved = Math.max(0, ...series.map((s) => s.saved ?? 0));
+  const mostOver = Math.max(0, ...series.map((s) => -(s.saved ?? 0)));
+  const savedHigh = mostSaved > 0 ? niceMax(mostSaved) : 0;
+  const savedLow = mostOver > 0 ? niceMax(mostOver) : 0;
+  const savedWord = (cents) => (cents >= 0 ? "saved" : "overspent");
 
-  const budgets = data?.budgets || [];
-  const budgetCategoryOptions = CATEGORIES.filter(
-    (c) => !budgets.some((b) => b.category === c)
-  );
-  const spentFor = (category) => householdSpentByCategory.get(category) || 0;
+  const budgets = data.budgets || [];
+  const freeCategories = CATEGORIES.filter((c) => !budgets.some((b) => b.category === c));
+  const monthIncome = incomeForMonth(income, now.key);
+  const billsNow = fixedForMonth(recurring, now.key);
+  const budgetsTotal = budgets.reduce((sum, b) => sum + b.monthly_cents, 0);
+  const unplanned = monthIncome - billsNow - budgetsTotal;
 
   return (
-    <div className={`bdb ${busy ? "is-refreshing" : ""}`}>
-      {/* A refresh that fails after data has loaded must be visible — the
-          stale numbers would otherwise present as current. */}
-      {error && data && (
+    <div className={`bdb bud-panel ${busy ? "is-refreshing" : ""}`}>
+      {/* The numbers on screen may be old now, so say so. */}
+      {error && (
         <div className="bdb-banner" role="alert">
           <span>{error}</span>
-          <button type="button" className="bdb-chip bdb-chip--small" onClick={load}>
-            Retry
+          <button type="button" className="bud-btn" onClick={load}>
+            Try again
           </button>
         </div>
       )}
 
-      {/* ---- KPI tiles ---- */}
-      {tiles && (
-        <div className="bdb-tiles">
-          <div className="bdb-tile">
-            <p className="bdb-tile-label">{monthLong(tiles.latestKey)} spend</p>
-            <p className="bdb-tile-value">{fmtMoney(tiles.latestTotal, { compact: true })}</p>
-            {tiles.delta != null && (
-              <p
-                className={`bdb-tile-delta ${
-                  tiles.delta > 0 ? "is-bad" : tiles.delta < 0 ? "is-good" : ""
-                }`}
-              >
-                {tiles.delta > 0 ? "▲" : tiles.delta < 0 ? "▼" : "•"}{" "}
-                {fmtMoney(Math.abs(tiles.delta), { compact: true })} vs {tiles.prevLabel}
-              </p>
-            )}
-            {tiles.spark.length > 1 && (
-              <svg className="bdb-spark" viewBox="0 0 96 28" role="img" aria-label="Monthly spend trend">
-                {(() => {
-                  const max = Math.max(...tiles.spark, 1);
-                  const pts = tiles.spark.map((v, i) => [
-                    4 + (88 * i) / (tiles.spark.length - 1),
-                    24 - (20 * v) / max,
-                  ]);
-                  const last = pts[pts.length - 1];
-                  return (
-                    <>
-                      <polyline
-                        className="bdb-spark-line"
-                        points={pts.map((p) => p.join(",")).join(" ")}
-                      />
-                      <circle className="bdb-spark-dot" cx={last[0]} cy={last[1]} r="3" />
-                    </>
-                  );
-                })()}
-              </svg>
-            )}
-          </div>
-
-          {hasScopedIncome && tiles.latestSaved != null ? (
-            <div className="bdb-tile">
-              <p className="bdb-tile-label">{monthLong(tiles.latestKey)} saved</p>
-              <p
-                className={`bdb-tile-value ${
-                  tiles.latestSaved > 0 ? "is-good" : tiles.latestSaved < 0 ? "is-bad" : ""
-                }`}
-              >
-                {tiles.latestSaved < 0 ? "−" : ""}
-                {fmtMoney(Math.abs(tiles.latestSaved), { compact: true })}
-              </p>
-              {tiles.savedDelta != null && (
-                <p
-                  className={`bdb-tile-delta ${
-                    tiles.savedDelta > 0 ? "is-good" : tiles.savedDelta < 0 ? "is-bad" : ""
-                  }`}
-                >
-                  {tiles.savedDelta > 0 ? "▲" : tiles.savedDelta < 0 ? "▼" : "•"}{" "}
-                  {fmtMoney(Math.abs(tiles.savedDelta), { compact: true })} vs {tiles.prevLabel}
-                </p>
-              )}
-              <p className="bdb-tile-sub">
-                {tiles.savedRate != null
-                  ? `${tiles.savedRate}% of income`
-                  : ""}
-                {tiles.windowSavedMonths > 1
-                  ? ` · ${tiles.windowSaved < 0 ? "−" : ""}${fmtMoney(
-                      Math.abs(tiles.windowSaved),
-                      { compact: true }
-                    )} over ${tiles.windowSavedMonths} mo`
-                  : ""}
-              </p>
-            </div>
-          ) : (
-            <div className="bdb-tile">
-              <p className="bdb-tile-label">Bills per month</p>
-              <p className="bdb-tile-value">{fmtMoney(tiles.fixedNow, { compact: true })}</p>
-              <p className="bdb-tile-sub">
-                {scopedRecurring.length
-                  ? `${
-                      scopedRecurring.filter(
-                        (r) => recurringActiveIn(r, latestMonth) && !r.on_card
-                      ).length
-                    } payments${personal ? ", shared ones split" : ""}`
-                  : "none added yet"}
-              </p>
-            </div>
-          )}
-
-          {hasScopedIncome ? (
-            <div className="bdb-tile">
-              <p className="bdb-tile-label">Income per month</p>
-              <p className="bdb-tile-value">≈ {fmtMoney(tiles.latestIncome, { compact: true })}</p>
-              <p className="bdb-tile-sub">
-                {scopedIncome.filter((s) => recurringActiveIn(s, latestMonth)).length} source
-                {scopedIncome.filter((s) => recurringActiveIn(s, latestMonth)).length === 1
-                  ? ""
-                  : "s"}
-              </p>
-            </div>
-          ) : (
-            <div className="bdb-tile">
-              <p className="bdb-tile-label">Average per month</p>
-              <p className="bdb-tile-value">{fmtMoney(tiles.avg, { compact: true })}</p>
-              <p className="bdb-tile-sub">
-                {personal ? "cards + bill share, charted window" : "card + fixed, charted window"}
-              </p>
-            </div>
-          )}
-
-          {data.uncategorizedCount > 0 && (
-            <div className="bdb-tile">
-              <p className="bdb-tile-label">Without a category</p>
-              <p className="bdb-tile-value">{data.uncategorizedCount}</p>
-              <button type="button" className="bdb-chip" onClick={autoCategorize} disabled={catBusy}>
-                {catBusy ? "Sorting…" : "Sort them"}
-              </button>
-              {sortNote && <p className="bdb-tile-sub">{sortNote}</p>}
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* ---- controls ---- */}
+      {/* Whose money, and when: everything below answers for these. */}
       <div className="bdb-controls">
-        {/* Whose money — one pill per member plus the whole household. Only
-            a question worth asking when the ledger is actually shared. */}
         {shared && (
-          <div className="bdb-toggle" role="tablist" aria-label="Whose money">
+          <div className="bud-switch" role="group" aria-label="Whose money">
             <button
               type="button"
-              role="tab"
-              aria-selected={!personal}
-              className={`bdb-toggle-btn ${!personal ? "is-active" : ""}`}
+              aria-pressed={!personal}
+              className={`bud-switch-btn ${!personal ? "is-active" : ""}`}
               onClick={() => setScopePersist("household")}
             >
               Household
@@ -951,31 +611,25 @@ const SpendingDashboard = ({
                 <button
                   key={m.userId}
                   type="button"
-                  role="tab"
-                  aria-selected={active}
-                  className={`bdb-toggle-btn bdb-toggle-btn--person ${active ? "is-active" : ""}`}
-                  onClick={() =>
-                    setScopePersist(m.userId === youUserId ? "mine" : m.userId)
-                  }
+                  aria-pressed={active}
+                  className={`bud-switch-btn ${active ? "is-active" : ""}`}
+                  onClick={() => setScopePersist(m.userId === youUserId ? "mine" : m.userId)}
                 >
-                  <span className="bdb-scope-ava" aria-hidden="true">
-                    {memberInitials(label)}
-                  </span>
                   {label}
                 </button>
               );
             })}
           </div>
         )}
-        <div className="bdb-toggle" role="tablist" aria-label="Granularity">
+        <div className="bud-switch" role="group" aria-label="Months or years">
           {["months", "years"].map((g) => (
             <button
               key={g}
               type="button"
-              role="tab"
-              aria-selected={granularity === g}
-              className={`bdb-toggle-btn ${granularity === g ? "is-active" : ""}`}
+              aria-pressed={granularity === g}
+              className={`bud-switch-btn ${granularity === g ? "is-active" : ""}`}
               onClick={() => {
+                if (g === granularity) return;
                 setGranularity(g);
                 setSelected(null);
               }}
@@ -984,36 +638,86 @@ const SpendingDashboard = ({
             </button>
           ))}
         </div>
-
-        {/* Same state the chart's bar-click sets — this is just the explicit,
-            always-visible way to move the cards below to another period. */}
         <Dropdown
           variant="pill"
-          ariaLabel={`Show ${granularity === "months" ? "month" : "year"}`}
+          ariaLabel={`Which ${per}`}
           value={selected || ""}
           onChange={(v) => setSelected(v)}
-          options={periodOptions.map((k) => ({
-            value: k,
-            label: k.length === 7 ? monthLong(k) : k,
-          }))}
+          options={periodOptions.map((k) => ({ value: k, label: k.length === 7 ? monthLong(k) : k }))}
         />
       </div>
 
-      {/* ---- stacked bar chart ---- */}
-      <div className="bdb-card">
-        <div className="bdb-card-head">
-          <h2 className="bdb-h">
-            {scopeLabel ? (scopeLabel === "You" ? "Your spending" : `${scopeLabel}'s spending`) : "Spending"}{" "}
-            by {granularity === "months" ? "month" : "year"}
+      {/* ---- the period in a few numbers ---- */}
+      <div className="bdb-tiles">
+        <div className="bdb-tile">
+          <p className="bdb-tile-label">Spent</p>
+          <p className="bdb-tile-value">{fmtMoney(now.total)}</p>
+          {change != null && change !== 0 && (
+            <p className={`bdb-tile-sub ${change > 0 ? "is-bad" : "is-good"}`}>
+              {fmtMoney(Math.abs(change))} {change > 0 ? "more" : "less"} than {before.label}
+            </p>
+          )}
+          {now.fixed > 0 && <p className="bdb-tile-sub">{fmtMoney(now.fixed)} of it is bills</p>}
+        </div>
+
+        <div className="bdb-tile">
+          <p className="bdb-tile-label">Income</p>
+          <p className="bdb-tile-value">{now.income > 0 ? fmtMoney(now.income) : "—"}</p>
+          {now.income > 0 ? (
+            granularity === "months" && <p className="bdb-tile-sub">an average month</p>
+          ) : (
+            <button type="button" className="bud-link bdb-tile-link" onClick={onOpenMonthly}>
+              Add income to see what you save
+            </button>
+          )}
+        </div>
+
+        {now.saved != null ? (
+          <div className="bdb-tile">
+            <p className="bdb-tile-label">{now.saved >= 0 ? "Saved" : "Overspent"}</p>
+            <p className={`bdb-tile-value ${now.saved >= 0 ? "is-good" : "is-bad"}`}>
+              {fmtMoney(Math.abs(now.saved))}
+            </p>
+            <p className="bdb-tile-sub">{Math.round((Math.abs(now.saved) / now.income) * 100)}% of income</p>
+          </div>
+        ) : (
+          series.length > 1 && (
+            <div className="bdb-tile">
+              <p className="bdb-tile-label">Average {per}</p>
+              <p className="bdb-tile-value">{fmtMoney(average)}</p>
+              <p className="bdb-tile-sub">
+                over {series.length} {per}s
+              </p>
+            </div>
+          )
+        )}
+
+        {data.uncategorizedCount > 0 && (
+          <div className="bdb-tile">
+            <p className="bdb-tile-label">Without a category</p>
+            <p className="bdb-tile-value">{data.uncategorizedCount}</p>
+            <button type="button" className="bud-btn" onClick={autoCategorize} disabled={catBusy}>
+              {catBusy ? "Sorting…" : "Sort them"}
+            </button>
+            {sortNote && <p className="bdb-tile-sub">{sortNote}</p>}
+          </div>
+        )}
+      </div>
+
+      {/* ---- spending ---- */}
+      <section className="bud-card">
+        <div className="bud-card-head">
+          <h2 className="bud-h2">
+            {titled("spending")} by {per}
           </h2>
           {(chartHasFixed || chartHasIncome) && (
             <div className="bdb-legend" aria-hidden="true">
               <span className="bdb-legend-item">
-                <span className="bdb-swatch bdb-swatch--card" /> Card
+                <span className="bdb-swatch bdb-swatch--card" /> Accounts
               </span>
               {chartHasFixed && (
                 <span className="bdb-legend-item">
-                  <span className="bdb-swatch bdb-swatch--fixed" /> Fixed
+                  <span className="bdb-swatch bdb-swatch--fixed" /> Bills
                 </span>
               )}
               {chartHasIncome && (
@@ -1024,385 +728,118 @@ const SpendingDashboard = ({
             </div>
           )}
         </div>
-        {/* chartwrap scrolls horizontally on narrow screens; chartinner is
-            the tooltip's positioning context so % coordinates track the SVG
-            even when it's wider than the viewport. */}
-        <div className="bdb-chartwrap">
-          <div className="bdb-chartinner">
-          <svg
-            viewBox={`0 0 ${VBW} ${VBH}`}
-            className="bdb-chart"
-            role="img"
-            aria-label={`Stacked bar chart of ${
-              scopeLabel ? `${scopeLabel === "You" ? "your" : `${scopeLabel}'s`} ` : ""
-            }card and fixed spending per ${granularity === "months" ? "month" : "year"}`}
-          >
-            {[0.5, 1].map((f) => (
-              <g key={f}>
-                <line
-                  className="bdb-grid"
-                  x1={PAD.l}
-                  x2={VBW - PAD.r}
-                  y1={baseY - plotH * f}
-                  y2={baseY - plotH * f}
-                />
-                <text className="bdb-tick" x={PAD.l - 6} y={baseY - plotH * f + 3}>
-                  {fmtMoney(yMax * f, { compact: true })}
-                </text>
-              </g>
-            ))}
-            <line className="bdb-axis" x1={PAD.l} x2={VBW - PAD.r} y1={baseY} y2={baseY} />
-
-            {series.map((s, i) => {
-              const x = PAD.l + i * bandW + (bandW - barW) / 2;
-              const hFixed = heightFor(s.fixed);
-              const hCard = heightFor(s.card);
-              const isSelected = s.key === selected;
-              const cx = x + barW / 2;
-              const yTop = baseY - hFixed - hCard;
-              // Clamped: the chartwrap's overflow-x:auto also clips
-              // vertically, so a tooltip anchored above a tall bar (or past
-              // the last band) would be cut off / spawn a scrollbar.
-              const tipRows = [];
-              if (chartHasFixed) {
-                tipRows.push(
-                  { key: "card", label: "card", value: fmtMoney(s.card) },
-                  { key: "fixed", label: "fixed", value: fmtMoney(s.fixed) }
-                );
-              }
-              if (s.income > 0) {
-                tipRows.push({ key: "income", label: "income", value: fmtMoney(s.income) });
-                tipRows.push({
-                  key: "saved",
-                  label: s.saved >= 0 ? "saved" : "over",
-                  value: fmtMoney(Math.abs(s.saved)),
-                });
-              }
-              const showTip = () =>
-                setTip({
-                  leftPct: Math.min(90, Math.max(10, (cx / VBW) * 100)),
-                  topPct: Math.max(
-                    45,
-                    (Math.min(yTop, baseY - 8) / VBH) * 100
-                  ),
-                  title: s.longLabel,
-                  value: fmtMoney(s.total),
-                  rows: tipRows,
-                  sub: `${s.txCount} card transaction${s.txCount === 1 ? "" : "s"}`,
-                });
-              // The fixed segment sits on the baseline (square); the card
-              // segment stacks above it behind a 2px surface gap and takes
-              // the rounded data-end. Whichever segment is topmost gets the
-              // rounded end.
-              const gap = hFixed > 0 && hCard > SEG_GAP + 4 ? SEG_GAP : 0;
-              return (
-                <g key={s.key} className={isSelected ? "is-selected" : ""}>
-                  {hFixed > 0 &&
-                    (hCard > 0 ? (
-                      <rect
-                        className="bdb-seg bdb-seg--fixed"
-                        x={x}
-                        y={baseY - hFixed}
-                        width={barW}
-                        height={hFixed}
-                      />
-                    ) : (
-                      <path
-                        className="bdb-seg bdb-seg--fixed"
-                        d={topRoundedBar(x, baseY - hFixed, barW, hFixed)}
-                      />
-                    ))}
-                  {hCard > 0 && (
-                    <path
-                      className="bdb-seg bdb-seg--card"
-                      d={topRoundedBar(x, yTop, barW, Math.max(1, hCard - gap))}
-                    />
-                  )}
-                  {/* Income benchmark tick (bullet-chart style): bar above
-                      the tick = spent more than earned that period. */}
-                  {s.income > 0 && (
-                    <line
-                      className="bdb-income-tick"
-                      x1={x - 4}
-                      x2={x + barW + 4}
-                      y1={baseY - heightFor(s.income)}
-                      y2={baseY - heightFor(s.income)}
-                    />
-                  )}
-                  {isSelected && s.total > 0 && (
-                    <text className="bdb-bar-label" x={cx} y={yTop - 6}>
-                      {fmtMoney(s.total, { compact: true })}
-                    </text>
-                  )}
-                  <text className="bdb-xlabel" x={cx} y={VBH - 8}>
-                    {s.label}
-                  </text>
-                  <rect
-                    className="bdb-hit"
-                    x={PAD.l + i * bandW}
-                    y={PAD.t}
-                    width={bandW}
-                    height={plotH}
-                    tabIndex={0}
-                    role="button"
-                    aria-label={`${s.longLabel}: ${fmtMoney(s.total)} total${
-                      chartHasFixed
-                        ? `, ${fmtMoney(s.card)} card, ${fmtMoney(s.fixed)} fixed`
-                        : ""
-                    }${
-                      s.income > 0
-                        ? `, ${fmtMoney(s.income)} income, ${
-                            s.saved >= 0 ? "saved" : "overspent"
-                          } ${fmtMoney(Math.abs(s.saved))}`
-                        : ""
-                    }`}
-                    onMouseEnter={showTip}
-                    onMouseLeave={() => setTip(null)}
-                    onFocus={showTip}
-                    onBlur={() => setTip(null)}
-                    onClick={() => setSelected(s.key)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" || e.key === " ") {
-                        e.preventDefault();
-                        setSelected(s.key);
-                      }
-                    }}
-                  />
-                </g>
-              );
-            })}
-          </svg>
-          {tip && (
-            <div className="bdb-tip" style={{ left: `${tip.leftPct}%`, top: `${tip.topPct}%` }}>
-              <strong>{tip.value}</strong>
-              <span>{tip.title}</span>
-              {tip.rows.map((r) => (
-                <span key={r.key} className="bdb-tip-row">
-                  <i className={`bdb-tip-key bdb-tip-key--${r.key}`} />
-                  {r.value} {r.label.toLowerCase()}
-                </span>
-              ))}
-              <span>{tip.sub}</span>
-            </div>
-          )}
-          </div>
-        </div>
-      </div>
-
-      {/* ---- saved by month (diverging) ---- */}
-      {chartHasIncome && savedMonths > 0 ? (
-        <div className="bdb-card">
-          <div className="bdb-card-head">
-            <h2 className="bdb-h">
-              {scopeLabel
-                ? scopeLabel === "You"
-                  ? "What you kept"
-                  : `What ${scopeLabel} kept`
-                : "What the household kept"}{" "}
-              by {granularity === "months" ? "month" : "year"}
-              <span className="bdb-h-sub"> · income − money out</span>
-            </h2>
-          </div>
-          <div className="bdb-chartwrap">
-            <div className="bdb-chartinner">
-              <svg
-                viewBox={`0 0 ${VBW} ${SAV_VBH}`}
-                className="bdb-chart"
-                role="img"
-                aria-label={`Diverging bar chart of money ${
-                  scopeLabel ? `${scopeLabel === "You" ? "you" : scopeLabel} kept` : "the household kept"
-                } per ${granularity === "months" ? "month" : "year"} — bars above zero are savings, below are overspend`}
-              >
-                {/* Extreme tick labels only render when they clear the $0
-                    label — a lopsided scale (saved $50 / overspent $2,000)
-                    would otherwise overprint the two 10px texts. */}
-                {savHi > 0 && (
-                  <g>
-                    <line
-                      className="bdb-grid"
-                      x1={PAD.l}
-                      x2={VBW - PAD.r}
-                      y1={SAV_PAD.t}
-                      y2={SAV_PAD.t}
-                    />
-                    {savHi * savScale >= 14 && (
-                      <text className="bdb-tick" x={PAD.l - 6} y={SAV_PAD.t + 3}>
-                        {fmtMoney(savHi, { compact: true })}
-                      </text>
-                    )}
-                  </g>
-                )}
-                {savLo > 0 && (
-                  <g>
-                    <line
-                      className="bdb-grid"
-                      x1={PAD.l}
-                      x2={VBW - PAD.r}
-                      y1={savZeroY + savLo * savScale}
-                      y2={savZeroY + savLo * savScale}
-                    />
-                    {savLo * savScale >= 14 && (
-                      <text
-                        className="bdb-tick"
-                        x={PAD.l - 6}
-                        y={savZeroY + savLo * savScale + 3}
-                      >
-                        −{fmtMoney(savLo, { compact: true })}
-                      </text>
-                    )}
-                  </g>
-                )}
-                {/* the $0 baseline is the diverging midpoint */}
-                <line className="bdb-axis" x1={PAD.l} x2={VBW - PAD.r} y1={savZeroY} y2={savZeroY} />
-                <text className="bdb-tick" x={PAD.l - 6} y={savZeroY + 3}>
-                  $0
-                </text>
-
-                {series.map((s, i) => {
-                  const x = PAD.l + i * bandW + (bandW - barW) / 2;
-                  const cx = x + barW / 2;
-                  const isSelected = s.key === selected;
-                  if (s.saved == null) {
-                    // No income recorded for this band — an axis label with
-                    // no bar reads honestly as "unknown", not "$0 saved".
-                    return (
-                      <g key={s.key}>
-                        <text className="bdb-xlabel" x={cx} y={SAV_VBH - 8}>
-                          {s.label}
-                        </text>
-                      </g>
-                    );
-                  }
-                  const h = Math.abs(s.saved) * savScale;
-                  const pos = s.saved >= 0;
-                  const showSavTip = () =>
-                    setSavTip({
-                      leftPct: Math.min(90, Math.max(10, (cx / VBW) * 100)),
-                      // Floor at 52%: this chart is shorter than chart 1, so
-                      // the same 45% would let a 3-row tip clip at the top of
-                      // the scroll wrap.
-                      topPct: Math.max(52, ((pos ? savZeroY - h : savZeroY) / SAV_VBH) * 100),
-                      title: s.longLabel,
-                      value: `${pos ? "saved" : "overspent"} ${fmtMoney(Math.abs(s.saved))}`,
-                      rows: [
-                        { key: "income", label: "income", value: fmtMoney(s.income) },
-                        // neutral key — the blue "card" key means card-only
-                        // in the chart above, and this value is card + bills
-                        { key: "out", label: "money out", value: fmtMoney(s.total) },
-                      ],
-                    });
-                  return (
-                    <g key={s.key} className={isSelected ? "is-selected" : ""}>
-                      {h > 0.5 ? (
-                        <path
-                          className={`bdb-sav ${pos ? "bdb-sav--pos" : "bdb-sav--neg"}`}
-                          d={
-                            pos
-                              ? topRoundedBar(x, savZeroY - h, barW, h)
-                              : bottomRoundedBar(x, savZeroY, barW, h)
-                          }
-                        />
-                      ) : (
-                        // Broke-even months still get a visible mark on the line.
-                        <line
-                          className="bdb-sav-zero"
-                          x1={x}
-                          x2={x + barW}
-                          y1={savZeroY}
-                          y2={savZeroY}
-                        />
-                      )}
-                      {isSelected && (
-                        <text
-                          className="bdb-bar-label"
-                          x={cx}
-                          y={pos ? Math.max(10, savZeroY - h - 6) : Math.min(SAV_VBH - 18, savZeroY + h + 12)}
-                        >
-                          {s.saved < 0 ? "−" : ""}
-                          {fmtMoney(Math.abs(s.saved), { compact: true })}
-                        </text>
-                      )}
-                      <text className="bdb-xlabel" x={cx} y={SAV_VBH - 8}>
-                        {s.label}
-                      </text>
-                      <rect
-                        className="bdb-hit"
-                        x={PAD.l + i * bandW}
-                        y={SAV_PAD.t}
-                        width={bandW}
-                        height={savPlotH}
-                        tabIndex={0}
-                        role="button"
-                        aria-label={`${s.longLabel}: ${
-                          s.saved >= 0 ? "saved" : "overspent"
-                        } ${fmtMoney(Math.abs(s.saved))} of ${fmtMoney(s.income)} income`}
-                        onMouseEnter={showSavTip}
-                        onMouseLeave={() => setSavTip(null)}
-                        onFocus={showSavTip}
-                        onBlur={() => setSavTip(null)}
-                        onClick={() => setSelected(s.key)}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter" || e.key === " ") {
-                            e.preventDefault();
-                            setSelected(s.key);
-                          }
-                        }}
-                      />
-                    </g>
-                  );
-                })}
-              </svg>
-              {savTip && (
-                <div
-                  className="bdb-tip"
-                  style={{ left: `${savTip.leftPct}%`, top: `${savTip.topPct}%` }}
-                >
-                  <strong>{savTip.value}</strong>
-                  <span>{savTip.title}</span>
-                  {savTip.rows.map((r) => (
-                    <span key={r.key} className="bdb-tip-row">
-                      <i className={`bdb-tip-key bdb-tip-key--${r.key}`} />
-                      {r.value} {r.label}
-                    </span>
+        <PeriodChart
+          series={series}
+          selected={selected}
+          onSelect={setSelected}
+          height={240}
+          label={`Spending by ${per}`}
+          high={spendHigh}
+          ticks={[spendHigh, spendHigh / 2, 0]}
+          peak={(s) => s.total}
+          tag={(s) => (s.total > 0 ? fmtMoney(s.total, { compact: true }) : "")}
+          describe={(s) => ({
+            value: fmtMoney(s.total),
+            rows: [
+              ...(chartHasFixed
+                ? [
+                    { key: "card", label: "from your accounts", cents: s.card },
+                    { key: "fixed", label: "bills", cents: s.fixed },
+                  ]
+                : []),
+              ...(s.income > 0 ? [{ key: "income", label: "income", cents: s.income }] : []),
+            ],
+            sub: `${s.txCount} transaction${s.txCount === 1 ? "" : "s"}`,
+            spoken: `${fmtMoney(s.total)} spent${chartHasFixed ? `, ${fmtMoney(s.fixed)} of it bills` : ""}${
+              s.income > 0 ? `, ${fmtMoney(s.income)} income` : ""
+            }`,
+          })}
+          draw={(s, { x, barW, y }) => {
+            // Bills sit on the baseline; what the accounts paid stacks on top
+            // behind a 2px gap. Whichever is on top gets the rounded end.
+            const base = y(0);
+            const hFixed = base - y(s.fixed);
+            const hCard = base - y(s.card);
+            const gap = hFixed > 0 && hCard > SEG_GAP + 4 ? SEG_GAP : 0;
+            return (
+              <>
+                {hFixed > 0 &&
+                  (hCard > 0 ? (
+                    <rect className="bdb-seg bdb-seg--fixed" x={x} y={base - hFixed} width={barW} height={hFixed} />
+                  ) : (
+                    <path className="bdb-seg bdb-seg--fixed" d={topRoundedBar(x, base - hFixed, barW, hFixed)} />
                   ))}
-                </div>
-              )}
-            </div>
+                {hCard > 0 && (
+                  <path
+                    className="bdb-seg bdb-seg--card"
+                    d={topRoundedBar(x, base - hFixed - hCard, barW, Math.max(1, hCard - gap))}
+                  />
+                )}
+                {/* A bar taller than this line spent more than came in. */}
+                {s.income > 0 && (
+                  <line className="bdb-income-tick" x1={x - 3} x2={x + barW + 3} y1={y(s.income)} y2={y(s.income)} />
+                )}
+              </>
+            );
+          }}
+        />
+      </section>
+
+      {/* ---- saved ---- */}
+      {chartHasIncome && (
+        <section className="bud-card">
+          <div className="bud-card-head">
+            <h2 className="bud-h2">
+              {titled("savings")} by {per}
+            </h2>
+            <span className="bdb-note">income minus spending</span>
           </div>
-        </div>
-      ) : (
-        <div className="bdb-card">
-          <h2 className="bdb-h">
-            {scopeLabel ? `What ${scopeLabel === "You" ? "you" : scopeLabel} kept` : "What you kept"}
-            <span className="bdb-h-sub"> · income − money out</span>
-          </h2>
-          <p className="bdb-sub">
-            {hasScopedIncome
-              ? `${
-                  personal
-                    ? scopeLabel === "You"
-                      ? "Your"
-                      : `${scopeLabel}'s`
-                    : "The household's"
-                } income sources don't overlap the charted ${
-                  granularity === "months" ? "months" : "years"
-                } — adjust a source's start or end month in the Income & bills tab to fill them in.`
-              : personal
-              ? `No income sources for ${
-                  scopeLabel === "You" ? "you" : scopeLabel
-                } yet — assign paycheques in the Income & bills tab and this chart starts tracking what's kept each month.`
-              : "Add income in the Income & bills tab and this chart starts tracking what the household keeps each month."}
-          </p>
-        </div>
+          <PeriodChart
+            series={series}
+            selected={selected}
+            onSelect={setSelected}
+            height={190}
+            label={`Savings by ${per}. Bars above zero are money saved, below zero overspent.`}
+            high={savedHigh}
+            low={savedLow}
+            ticks={[...(savedHigh ? [savedHigh] : []), 0, ...(savedLow ? [-savedLow] : [])]}
+            peak={(s) => s.saved ?? 0}
+            tag={(s) =>
+              s.saved == null ? "" : `${s.saved < 0 ? "−" : ""}${fmtMoney(Math.abs(s.saved), { compact: true })}`
+            }
+            describe={(s) =>
+              s.saved == null
+                ? { value: "No income added", rows: [], spoken: "no income added" }
+                : {
+                    value: `${fmtMoney(Math.abs(s.saved))} ${savedWord(s.saved)}`,
+                    rows: [
+                      { key: "income", label: "income", cents: s.income },
+                      { key: "out", label: "spent", cents: s.total },
+                    ],
+                    spoken: `${fmtMoney(Math.abs(s.saved))} ${savedWord(s.saved)} of ${fmtMoney(s.income)} income`,
+                  }
+            }
+            draw={(s, { x, barW, y }) => {
+              if (s.saved == null) return null; // unknown isn't the same as $0
+              const h = Math.abs(y(s.saved) - y(0));
+              if (h <= 0.5) return <line className="bdb-sav-zero" x1={x} x2={x + barW} y1={y(0)} y2={y(0)} />;
+              return s.saved >= 0 ? (
+                <path className="bdb-sav bdb-sav--pos" d={topRoundedBar(x, y(s.saved), barW, h)} />
+              ) : (
+                <path className="bdb-sav bdb-sav--neg" d={bottomRoundedBar(x, y(0), barW, h)} />
+              );
+            }}
+          />
+        </section>
       )}
 
       {/* ---- per person ---- */}
       {peopleStats.length > 1 && (
-        <div className="bdb-card">
-          <h2 className="bdb-h">
-            Per person
-            {selectedEntry && <span className="bdb-h-sub"> · {selectedEntry.longLabel}</span>}
-          </h2>
+        <section className="bud-card">
+          <div className="bud-card-head">
+            <h2 className="bud-h2">Per person</h2>
+            <span className="bdb-note">{now.longLabel}</span>
+          </div>
           <div className="bdb-people">
             {peopleStats.map((p) => {
               const active = scopeMember === p.userId;
@@ -1412,27 +849,18 @@ const SpendingDashboard = ({
                   type="button"
                   className={`bdb-person ${active ? "is-active" : ""}`}
                   aria-pressed={active}
-                  aria-describedby="bdb-people-note"
                   onClick={() =>
-                    setScopePersist(
-                      active ? "household" : p.userId === youUserId ? "mine" : p.userId
-                    )
-                  }
-                  title={
-                    active
-                      ? "Back to the household view"
-                      : `Focus the dashboard on ${p.label === "You" ? "your" : `${p.label}'s`} money`
+                    setScopePersist(active ? "household" : p.userId === youUserId ? "mine" : p.userId)
                   }
                 >
                   <span className="bdb-person-head">
-                    <span className="bdb-person-ava" aria-hidden="true">
+                    <span className="bud-avatar" aria-hidden="true">
                       {memberInitials(p.label)}
                     </span>
-                    <span className="bdb-person-name">{p.label}</span>
+                    {p.label}
                   </span>
                   <span className="bdb-person-row">
-                    <span className="bdb-person-k">money out</span>
-                    <span className="bdb-person-v">{fmtMoney(p.out)}</span>
+                    Spent <b>{fmtMoney(p.out)}</b>
                   </span>
                   <span className="bdb-person-bar" aria-hidden="true">
                     <span
@@ -1440,52 +868,39 @@ const SpendingDashboard = ({
                       style={{ width: `${maxPersonOut ? (p.out / maxPersonOut) * 100 : 0}%` }}
                     />
                   </span>
-                  <span className="bdb-person-row">
-                    <span className="bdb-person-k">income</span>
-                    <span className="bdb-person-v">
-                      {p.income > 0 ? `≈ ${fmtMoney(p.income)}` : "—"}
-                    </span>
-                  </span>
-                  <span className="bdb-person-row">
-                    <span className="bdb-person-k">{p.saved != null && p.saved < 0 ? "short" : "kept"}</span>
-                    <span
-                      className={`bdb-person-v ${
-                        p.saved == null ? "" : p.saved >= 0 ? "is-good" : "is-bad"
-                      }`}
-                    >
-                      {p.saved == null
-                        ? "—"
-                        : `${p.saved < 0 ? "−" : ""}${fmtMoney(Math.abs(p.saved))}`}
-                    </span>
-                  </span>
+                  {p.saved != null && (
+                    <>
+                      <span className="bdb-person-row">
+                        Income <b>{fmtMoney(p.income)}</b>
+                      </span>
+                      <span className="bdb-person-row">
+                        {p.saved < 0 ? "Overspent" : "Saved"}{" "}
+                        <b className={p.saved >= 0 ? "is-good" : "is-bad"}>{fmtMoney(Math.abs(p.saved))}</b>
+                      </span>
+                    </>
+                  )}
                 </button>
               );
             })}
           </div>
-          <p className="bdb-people-note" id="bdb-people-note">
-            Cards count for whoever owns them; shared bills split evenly. Tap a person to focus
-            the whole dashboard on them.
-          </p>
-        </div>
+          <p className="bdb-foot">Joint accounts and shared bills are split evenly.</p>
+        </section>
       )}
 
       <div className="bdb-grid2">
-        {/* ---- category breakdown ---- */}
-        <div className="bdb-card">
-          <h2 className="bdb-h">
-            {selectedEntry ? selectedEntry.longLabel : ""} by category
-            {personal ? (
-              <span className="bdb-h-sub"> · cards + bill share</span>
-            ) : (
-              hasFixed && <span className="bdb-h-sub"> · card + fixed</span>
-            )}
-          </h2>
+        {/* ---- categories ---- */}
+        <section className="bud-card">
+          <div className="bud-card-head">
+            <h2 className="bud-h2">Categories</h2>
+            <span className="bdb-note">{now.longLabel}</span>
+          </div>
           {breakdown.length === 0 ? (
-            <p className="bdb-sub">No charges in this period.</p>
+            <p className="bud-sub">Nothing was spent.</p>
           ) : (
             <div className="bdb-cats">
               {breakdown.map((b) => {
                 const isOpen = drill?.category === b.category;
+                const muted = b.category === "uncategorized" ? "is-muted" : "";
                 return (
                   <div key={b.category}>
                     <button
@@ -1493,26 +908,17 @@ const SpendingDashboard = ({
                       className={`bdb-cat bdb-cat--btn ${isOpen ? "is-open" : ""}`}
                       aria-expanded={isOpen}
                       onClick={() => toggleDrill(b.category)}
-                      title={`Show ${b.category} charges`}
                     >
-                      <span
-                        className={`bdb-cat-name ${
-                          b.category === "uncategorized" ? "is-muted" : ""
-                        }`}
-                      >
+                      <span className={`bdb-cat-name ${muted}`}>
                         <span className="bdb-cat-caret" aria-hidden="true">
-                          {isOpen ? "▾" : "▸"}
+                          ›
                         </span>
-                        {b.category}
+                        {muted ? "Without a category" : b.category}
                       </span>
                       <span className="bdb-cat-bar">
                         <span
-                          className={`bdb-cat-fill ${
-                            b.category === "uncategorized" ? "is-muted" : ""
-                          }`}
-                          style={{
-                            width: `${maxBreakdown ? (b.cents / maxBreakdown) * 100 : 0}%`,
-                          }}
+                          className={`bdb-cat-fill ${muted}`}
+                          style={{ width: `${maxBreakdown ? (b.cents / maxBreakdown) * 100 : 0}%` }}
                         />
                       </span>
                       <span className="bdb-cat-value">{fmtMoney(b.cents)}</span>
@@ -1523,75 +929,56 @@ const SpendingDashboard = ({
                       <div className="bdb-drill">
                         {drillFixedItems.map((item) => (
                           <div className="bdb-drill-row" key={`fixed-${item.id}`}>
-                            <span className="bdb-drill-date" title="Monthly payment">
-                              ↻ monthly
-                            </span>
+                            <span className="bdb-drill-date">Bill</span>
                             <span className="bdb-drill-merchant">
                               {item.label}
-                              {item._share && (
-                                <em className="bdb-drill-flag"> your share of shared</em>
-                              )}
+                              {item._share && <em> 1/{memberCount} of a shared bill</em>}
                             </span>
                             <span className="bdb-drill-amount">
-                              {item.monthsActive > 1
-                                ? `${fmtMoneyExact(item.amount_cents)} × ${item.monthsActive}`
-                                : fmtMoneyExact(item.amount_cents)}
+                              {fmtMoneyExact(item.amount_cents)}
+                              {item.monthsActive > 1 && ` × ${item.monthsActive}`}
                             </span>
                           </div>
                         ))}
 
-                        {drill.loading ? (
-                          <p className="bdb-drill-hint">Loading charges…</p>
-                        ) : drill.error ? (
-                          <p className="bdb-drill-hint">{drill.error}</p>
-                        ) : drill.rows.length === 0 && drillFixedItems.length === 0 ? (
-                          <p className="bdb-drill-hint">No individual charges found.</p>
+                        {drill.loading || drill.error ? (
+                          <p className="bud-sub">{drill.error || "Loading…"}</p>
                         ) : (
                           drill.rows.map((row) => {
                             const pct = row.count_pct ?? 100;
                             // One person's view holds their share of a joint account.
                             const joint = scopeMember && row.account_shared ? memberCount : 1;
-                            const effective = Math.round((row.amount_cents * pct) / 100 / joint);
+                            const counted = Math.round((row.amount_cents * pct) / 100 / joint);
                             return (
-                              <div
-                                className={`bdb-drill-row ${pct === 0 ? "is-excluded" : ""}`}
-                                key={row.id}
-                              >
-                                <span className="bdb-drill-date">
-                                  {String(row.posted_date).slice(5, 10)}
-                                </span>
+                              <div className={`bdb-drill-row ${pct === 0 ? "is-excluded" : ""}`} key={row.id}>
+                                <span className="bdb-drill-date">{fmtDay(row.posted_date)}</span>
                                 <span className="bdb-drill-merchant" title={row.merchant_clean}>
                                   {titleCase(row.merchant_clean)}
-                                  {pct === 0 && <em className="bdb-drill-flag"> excluded</em>}
-                                  {pct > 0 && pct < 100 && (
-                                    <em className="bdb-drill-flag"> {pct}% counted</em>
-                                  )}
-                                  {pct > 0 && joint > 1 && (
-                                    <em className="bdb-drill-flag"> joint, 1/{joint}</em>
-                                  )}
+                                  {pct === 0 && <em> doesn't count</em>}
+                                  {pct > 0 && pct < 100 && <em> {pct}% counts</em>}
+                                  {pct > 0 && joint > 1 && <em> 1/{joint} of a joint account</em>}
                                 </span>
-                                <span
-                                  className="bdb-drill-amount"
-                                  title={
-                                    pct < 100 || joint > 1
-                                      ? `Full charge ${fmtMoneyExact(row.amount_cents)}`
-                                      : undefined
-                                  }
-                                >
-                                  {fmtMoneyExact(pct === 0 ? row.amount_cents : effective)}
+                                <span className="bdb-drill-amount">
+                                  {fmtMoneyExact(pct === 0 ? row.amount_cents : counted)}
                                 </span>
                               </div>
                             );
                           })
                         )}
 
-                        {!drill.loading && onOpenTransactions && (
+                        {!drill.loading && !drill.error && drill.rows.length > 0 && (
                           <button
                             type="button"
-                            className="bdb-drill-all"
-                            onClick={() => onOpenTransactions(b.category)}
+                            className="bud-link"
+                            onClick={() =>
+                              onOpenTransactions?.({
+                                category: b.category,
+                                period: selected,
+                                who: scopeMember ? `card:${scopeMember}` : "",
+                              })
+                            }
                           >
-                            All {b.category} transactions →
+                            Change these in Transactions
                           </button>
                         )}
                       </div>
@@ -1601,156 +988,154 @@ const SpendingDashboard = ({
               })}
             </div>
           )}
-        </div>
+        </section>
 
         {/* ---- budgets ---- */}
-        <div className="bdb-card">
-          <h2 className="bdb-h">
-            Budgets{" "}
-            {granularity === "months" && selectedEntry ? (
-              <span className="bdb-h-sub">· {selectedEntry.longLabel}</span>
-            ) : null}
-            {personal && <span className="bdb-scope-chip">household</span>}
-          </h2>
+        <section className="bud-card">
+          <div className="bud-card-head">
+            <h2 className="bud-h2">Budgets</h2>
+            {granularity === "months" && (
+              <span className="bdb-note">
+                {now.longLabel}
+                {personal && ", whole household"}
+              </span>
+            )}
+          </div>
 
           {granularity === "years" ? (
-            <p className="bdb-sub">Budgets are monthly — switch to Months to track them.</p>
+            <p className="bud-sub">Budgets are per month. Pick Months above to see them.</p>
           ) : (
             <>
               {budgets.length === 0 && (
-                <p className="bdb-sub">
-                  No budgets yet. Set a monthly cap per category and this card keeps score.
-                </p>
+                <p className="bud-sub bdb-gap">Pick a category and the most you want to spend on it in a month.</p>
               )}
               <div className="bdb-budgets">
                 {budgets.map((b) => {
-                  const spent = spentFor(b.category);
-                  const pct = b.monthly_cents ? (spent / b.monthly_cents) * 100 : 0;
+                  const spent = householdSpentByCategory.get(b.category) || 0;
                   const over = spent > b.monthly_cents;
                   return (
-                    <div className="bdb-budget" key={b.category}>
-                      <div className="bdb-budget-top">
-                        <span className="bdb-cat-name">{b.category}</span>
-                        {editingCat === b.category ? (
-                          <span className="bdb-budget-edit">
+                    <div key={b.category}>
+                      {editingCat === b.category ? (
+                        <form
+                          className="bdb-budget-form"
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            saveBudget(b.category, editValue);
+                          }}
+                        >
+                          <label className="bud-field">
+                            {b.category}, per month
                             <input
+                              className="bud-input"
                               autoFocus
                               inputMode="decimal"
                               value={editValue}
                               onChange={(e) => setEditValue(e.target.value)}
                               onKeyDown={(e) => {
-                                if (e.key === "Enter") saveBudget(b.category, editValue);
                                 if (e.key === "Escape") setEditingCat(null);
                               }}
                             />
-                            <button type="button" onClick={() => saveBudget(b.category, editValue)}>
+                          </label>
+                          <div className="bud-actions">
+                            <button type="submit" className="bud-btn bud-btn--main">
                               Save
+                            </button>
+                            <button type="button" className="bud-btn" onClick={() => setEditingCat(null)}>
+                              Cancel
                             </button>
                             <button
                               type="button"
+                              className="bud-btn bud-btn--danger"
                               onClick={() => saveBudget(b.category, "0", { allowRemove: true })}
                             >
                               Remove
                             </button>
-                          </span>
-                        ) : (
-                          <button
-                            type="button"
-                            className="bdb-budget-nums"
-                            onClick={() => {
-                              setEditingCat(b.category);
-                              setEditValue(String(b.monthly_cents / 100));
-                            }}
-                            title="Edit budget"
-                          >
-                            {fmtMoney(spent)} / {fmtMoney(b.monthly_cents)}
-                          </button>
-                        )}
-                      </div>
-                      <div className="bdb-meter">
-                        <div
-                          className={`bdb-meter-fill ${over ? "is-over" : ""}`}
-                          style={{ width: `${Math.min(100, pct)}%` }}
-                        />
-                      </div>
-                      {over && (
-                        <p className="bdb-over">▲ {fmtMoney(spent - b.monthly_cents)} over budget</p>
+                          </div>
+                        </form>
+                      ) : (
+                        <>
+                          <div className="bdb-budget-top">
+                            <span className="bdb-cat-name">{b.category}</span>
+                            <span className="bdb-cat-value">
+                              {fmtMoney(spent)} of {fmtMoney(b.monthly_cents)}
+                            </span>
+                            <button
+                              type="button"
+                              className="bud-link"
+                              aria-label={`Edit the ${b.category} budget`}
+                              onClick={() => {
+                                setEditingCat(b.category);
+                                setEditValue(String(b.monthly_cents / 100));
+                              }}
+                            >
+                              Edit
+                            </button>
+                          </div>
+                          <div className="bdb-meter">
+                            <div
+                              className={`bdb-meter-fill ${over ? "is-over" : ""}`}
+                              style={{
+                                width: `${b.monthly_cents ? Math.min(100, (spent / b.monthly_cents) * 100) : 0}%`,
+                              }}
+                            />
+                          </div>
+                          {over && <p className="bdb-over">{fmtMoney(spent - b.monthly_cents)} over</p>}
+                        </>
                       )}
                     </div>
                   );
                 })}
               </div>
 
-              <div className="bdb-budget-new">
+              <form
+                className="bdb-budget-form"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  saveBudget(newBudget.category, newBudget.amount);
+                }}
+              >
                 <Dropdown
                   ariaLabel="Budget category"
                   value={newBudget.category}
                   onChange={(v) => setNewBudget((b) => ({ ...b, category: v }))}
                   options={[
-                    { value: "", label: "Category…" },
-                    ...budgetCategoryOptions.map((c) => ({ value: c, label: c })),
+                    { value: "", label: "Category" },
+                    ...freeCategories.map((c) => ({ value: c, label: c })),
                   ]}
                 />
                 <input
-                  placeholder="$ / month"
+                  className="bud-input"
+                  aria-label="Dollars per month"
+                  placeholder="$ per month"
                   inputMode="decimal"
                   value={newBudget.amount}
                   onChange={(e) => setNewBudget((v) => ({ ...v, amount: e.target.value }))}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" && newBudget.category && newBudget.amount) {
-                      saveBudget(newBudget.category, newBudget.amount);
-                    }
-                  }}
                 />
-                <button
-                  type="button"
-                  className="bdb-chip"
-                  disabled={!newBudget.category || !newBudget.amount}
-                  onClick={() => saveBudget(newBudget.category, newBudget.amount)}
-                >
-                  Add
+                <button type="submit" className="bud-btn" disabled={!newBudget.category || !newBudget.amount}>
+                  Add budget
                 </button>
-              </div>
-              {budgetError && <p className="bdb-error">{budgetError}</p>}
+              </form>
+              {budgetError && <p className="bud-error bdb-foot">{budgetError}</p>}
 
-              {/* Zero-based-budgeting pulse: how much of the month's income
-                  the fixed costs + budgets already account for. Household
-                  numbers in either scope — income isn't per-person — so it
-                  reads income directly rather than the scoped entry. */}
-              {hasIncome &&
-                selectedEntry &&
-                incomeForMonth(income, selectedEntry.key) > 0 &&
-                (() => {
-                  const monthIncome = incomeForMonth(income, selectedEntry.key);
-                  const budgetsTotal = budgets.reduce((s, b) => s + b.monthly_cents, 0);
-                  const fixedSel = fixedForMonth(recurring, selectedEntry.key);
-                  const planned = budgetsTotal + fixedSel;
-                  const left = monthIncome - planned;
-                  return (
-                    <p className="bdb-planned">
-                      Fixed {fmtMoney(fixedSel)} + budgets {fmtMoney(budgetsTotal)} ={" "}
-                      {fmtMoney(planned)} of ≈{fmtMoney(monthIncome)} income
-                      {left >= 0
-                        ? ` · ${fmtMoney(left)} unplanned`
-                        : ` · over-planned by ${fmtMoney(-left)}`}
-                    </p>
-                  );
-                })()}
+              {budgets.length > 0 && monthIncome > 0 && (
+                <p className="bdb-foot">
+                  Bills {fmtMoney(billsNow)} + budgets {fmtMoney(budgetsTotal)}, out of {fmtMoney(monthIncome)} income:{" "}
+                  {fmtMoney(Math.abs(unplanned))} {unplanned >= 0 ? "left over" : "too much"}.
+                </p>
+              )}
             </>
           )}
-        </div>
+        </section>
       </div>
 
       <div className="bdb-grid2">
-        {/* ---- top merchants ---- */}
-        <div className="bdb-card">
-          <h2 className="bdb-h">
-            Top merchants
-            {selectedEntry && <span className="bdb-h-sub"> · {selectedEntry.longLabel}</span>}
-          </h2>
-          {topMerchants.length === 0 ? (
-            <p className="bdb-sub">No card charges in this period.</p>
-          ) : (
+        {/* ---- places ---- */}
+        {topMerchants.length > 0 && (
+          <section className="bud-card">
+            <div className="bud-card-head">
+              <h2 className="bud-h2">Where you spent most</h2>
+              <span className="bdb-note">{now.longLabel}</span>
+            </div>
             <div className="bdb-cats">
               {topMerchants.map((m) => (
                 <div className="bdb-cat" key={m.merchant}>
@@ -1768,77 +1153,49 @@ const SpendingDashboard = ({
                 </div>
               ))}
             </div>
-          )}
-        </div>
+          </section>
+        )}
 
-        {/* ---- insights ---- */}
-        <div className="bdb-card">
-          <h2 className="bdb-h">Insights</h2>
+        {/* ---- worth a look ---- */}
+        {(movers.length > 0 || detectedSubs.length > 0) && (
+          <section className="bud-card bdb-look">
+            {movers.length > 0 && (
+              <div>
+                <h2 className="bud-h2">Biggest changes since {before.label}</h2>
+                {movers.map((m) => (
+                  <p key={m.category} className="bdb-look-row">
+                    {m.category === "uncategorized" ? "Without a category" : m.category}
+                    <b className={m.delta > 0 ? "is-bad" : "is-good"}>
+                      {fmtMoney(Math.abs(m.delta))} {m.delta > 0 ? "more" : "less"}
+                    </b>
+                  </p>
+                ))}
+              </div>
+            )}
 
-          {selectedSavings && selectedEntry && (
-            <div className="bdb-insight-block">
-              <p className="bdb-insight-h">Savings · {selectedEntry.longLabel}</p>
-              <p
-                className={`bdb-insight-row ${
-                  selectedSavings.saved >= 0 ? "is-good" : "is-bad"
-                }`}
-              >
-                {selectedSavings.saved >= 0 ? "▼" : "▲"}{" "}
-                {selectedSavings.saved >= 0
-                  ? `Saved ${fmtMoney(selectedSavings.saved)}`
-                  : `Overspent by ${fmtMoney(-selectedSavings.saved)}`}
-                {` — ${Math.round(
-                  (Math.abs(selectedSavings.saved) / selectedSavings.income) * 100
-                )}% of ${fmtMoney(selectedSavings.income)} income`}
-              </p>
-            </div>
-          )}
-
-          {movers.length === 0 && detectedSubs.length === 0 && !selectedSavings && (
-            <p className="bdb-sub">
-              Nothing notable yet — insights appear once there's a month to compare
-              against.
-            </p>
-          )}
-
-          {movers.length > 0 && (
-            <div className="bdb-insight-block">
-              <p className="bdb-insight-h">Biggest changes vs {movers[0].prevLabel}</p>
-              {movers.map((m) => (
-                <p
-                  key={m.category}
-                  className={`bdb-insight-row ${m.delta > 0 ? "is-bad" : "is-good"}`}
-                >
-                  {m.delta > 0 ? "▲" : "▼"} {m.category}:{" "}
-                  {m.delta > 0 ? "+" : "−"}
-                  {fmtMoney(Math.abs(m.delta))}
-                </p>
-              ))}
-            </div>
-          )}
-
-          {detectedSubs.length > 0 && (
-            <div className="bdb-insight-block">
-              <p className="bdb-insight-h">Looks recurring — track it?</p>
-              {detectedSubs.map((sub) => (
-                <div key={sub.merchant} className="bdb-sub-row">
-                  <span className="bdb-sub-name" title={sub.merchant}>
-                    {titleCase(sub.merchant)}
-                  </span>
-                  <span className="bdb-cat-value">~{fmtMoney(sub.amountCents)}/mo</span>
-                  <button
-                    type="button"
-                    className="bdb-chip bdb-chip--small"
-                    disabled={trackBusy === sub.merchant}
-                    onClick={() => trackSubscription(sub)}
-                  >
-                    {trackBusy === sub.merchant ? "Adding…" : "Track"}
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
+            {detectedSubs.length > 0 && (
+              <div>
+                <h2 className="bud-h2">Looks like a subscription</h2>
+                {detectedSubs.map((sub) => (
+                  <div key={sub.merchant} className="bdb-look-row">
+                    <span className="bdb-cat-name" title={sub.merchant}>
+                      {titleCase(sub.merchant)}
+                    </span>
+                    <span className="bdb-cat-value">{fmtMoney(sub.amountCents)} a month</span>
+                    <button
+                      type="button"
+                      className="bud-btn"
+                      disabled={trackBusy === sub.merchant}
+                      onClick={() => trackSubscription(sub)}
+                    >
+                      Add to bills
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        )}
       </div>
     </div>
   );

@@ -9,15 +9,19 @@
  *                                               sign in today, from Clerk, same
  *                                               ids (on BUDGET_ALLOWED_USER_IDS;
  *                                               --everyone takes the rest too)
- *   node scripts/app-users.js add <email> "<Name>"   someone new
+ *   node scripts/app-users.js add <email> "<Name>"   someone new (the admin
+ *                                               page does this, and emails them)
+ *   node scripts/app-users.js admin <email>     lets this person invite and
+ *                                               manage people. Only here: the
+ *                                               page can't make another admin
  *
- * Only ever adds rows; an email or id that is already there is left alone.
+ * Never removes anybody; an email or id that is already there is left alone.
  * Reads POSTGRES_URL (and CLERK_SECRET_KEY for import) from .env.local.
  */
 const crypto = require("crypto");
 require("dotenv").config({ path: require("path").resolve(__dirname, "../.env.local") });
 const { getSql, ensureTables } = require("../api/_lib/budget-db");
-const { cleanEmail, ensureUserTables, isEmail } = require("../api/_lib/app-auth");
+const { ADMIN, cleanEmail, ensureUserTables, isEmail } = require("../api/_lib/app-auth");
 
 const mask = (email) => email.replace(/^(.).*(@.*)$/, "$1***$2");
 
@@ -76,8 +80,18 @@ async function main() {
     const email = cleanEmail(rawEmail);
     if (!isEmail(email) || !name) throw new Error('Usage: node scripts/app-users.js add <email> "<Name>"');
     await insert(sql, { id: `usr_${crypto.randomBytes(12).toString("hex")}`, email, name: name.trim().slice(0, 40) });
+  } else if (command === "admin") {
+    const rows = await sql`
+      UPDATE app_users SET apps = array_append(array_remove(apps, ${ADMIN}), ${ADMIN})
+       WHERE email = ${cleanEmail(rawEmail)}
+      RETURNING name, apps
+    `;
+    if (!rows.length) throw new Error("Nobody signs in with that email.");
+    console.log(`${rows[0].name} can now open: ${rows[0].apps.join(", ")}`);
   } else {
-    throw new Error("Usage: node scripts/app-users.js list | import [--everyone] | add <email> \"<Name>\"");
+    throw new Error(
+      'Usage: node scripts/app-users.js list | import [--everyone] | add <email> "<Name>" | admin <email>'
+    );
   }
 }
 

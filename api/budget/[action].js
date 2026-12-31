@@ -9,6 +9,7 @@
 const handlers = {
   session: require("../_lib/handlers/session.js"),
   password: require("../_lib/handlers/password.js"),
+  people: require("../_lib/handlers/people.js"),
   me: require("../_lib/handlers/me.js"),
   accounts: require("../_lib/handlers/accounts.js"),
   upload: require("../_lib/handlers/upload.js"),

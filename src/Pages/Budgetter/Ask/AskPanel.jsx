@@ -93,21 +93,19 @@ const AskPanel = ({ members, youUserId }) => {
   };
 
   if (usage && !usage.configured) {
-    return <p className="ask-note">Claude isn't connected on this server, so there's nobody to ask.</p>;
+    return <p className="bud-empty">Claude isn't connected on this server, so there's nobody to ask.</p>;
   }
 
   return (
-    <div className="ask">
+    <div className="bud-panel">
       {turns.length === 0 && !busy ? (
-        <div className="ask-start">
-          <h2>Ask about your spending</h2>
-          <div className="ask-examples">
-            {examples.map((e) => (
-              <button key={e} type="button" onClick={() => ask(e)}>
-                {e}
-              </button>
-            ))}
-          </div>
+        <div className="ask-examples">
+          <h2 className="bud-h2">Ask about your spending</h2>
+          {examples.map((e) => (
+            <button key={e} type="button" onClick={() => ask(e)}>
+              {e}
+            </button>
+          ))}
         </div>
       ) : (
         <ol className="ask-turns" aria-live="polite">
@@ -125,7 +123,7 @@ const AskPanel = ({ members, youUserId }) => {
       )}
 
       {error && (
-        <p className="ask-error" role="alert">
+        <p className="bud-error" role="alert">
           {error}
         </p>
       )}
@@ -139,27 +137,28 @@ const AskPanel = ({ members, youUserId }) => {
         }}
       >
         <input
+          className="bud-input"
           value={draft}
           maxLength={1000}
           placeholder="How much did I spend on December 12?"
           aria-label="Your question"
           onChange={(e) => setDraft(e.target.value)}
         />
-        <button type="submit" disabled={busy || !draft.trim()}>
+        <button type="submit" className="bud-btn bud-btn--main bud-btn--big" disabled={busy || !draft.trim()}>
           Ask
         </button>
       </form>
 
-      <p className="ask-note">
+      <div className="ask-foot">
         {turns.length > 0 && (
-          <button type="button" onClick={() => setTurns([])} disabled={busy}>
+          <button type="button" className="bud-link" onClick={() => setTurns([])} disabled={busy}>
             Start over
           </button>
         )}
         {usage?.monthCents > 0 && (
           <span>Claude has cost about ${(usage.monthCents / 100).toFixed(2)} US this month.</span>
         )}
-      </p>
+      </div>
     </div>
   );
 };

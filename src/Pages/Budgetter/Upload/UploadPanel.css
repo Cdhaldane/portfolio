@@ -1,10 +1,4 @@
-/* Upload tab (.up-*). Reads its tokens from the ancestor .bud wrapper. */
-
-.up {
-  display: flex;
-  flex-direction: column;
-  gap: 18px;
-}
+/* Upload tab (.up-*). The shared pieces are in ../ui.css. */
 
 /* ---- drop zone ---- */
 .up-drop {
@@ -48,11 +42,11 @@
 
 .up-drop strong {
   font-family: "Space Grotesk", sans-serif;
-  font-size: 1.05rem;
+  font-size: 1.1rem;
 }
 
 .up-drop span {
-  font-size: 0.88rem;
+  font-size: 0.9rem;
   color: var(--ink-soft);
 }
 
@@ -118,13 +112,17 @@
 .up-meta,
 .up-note {
   margin: 6px 0 0;
-  font-size: 0.82rem;
+  font-size: 0.86rem;
   line-height: 1.5;
   color: var(--ink-soft);
 }
 
 .up-meta:empty {
   display: none;
+}
+
+.up-item > .bud-error {
+  margin-top: 10px;
 }
 
 .up-state {
@@ -176,12 +174,6 @@
 .up-item-actions {
   display: flex;
   gap: 6px;
-}
-
-.up-error {
-  margin: 10px 0 0;
-  font-size: 0.88rem;
-  color: var(--bad-text);
 }
 
 .up-ask {
@@ -265,7 +257,7 @@
 .up-row-date,
 .up-row-amount {
   font-family: "IBM Plex Mono", monospace;
-  font-size: 0.78rem;
+  font-size: 0.82rem;
   color: var(--ink-soft);
 }
 
@@ -281,106 +273,22 @@
 .up-row-name small {
   display: block;
   margin-top: 2px;
-  font-size: 0.78rem;
+  font-size: 0.8rem;
   color: var(--ink-soft);
 }
 
-.up-rows .bdd,
-.up-field .bdd {
+.up-details .bud-fields,
+.up-columns .bud-fields {
+  width: 100%;
+}
+
+.up-rows .bdd {
   width: 100%;
 }
 
 .up-rows .bdd-btn {
   padding: 6px 10px;
   font-size: 0.82rem;
-}
-
-/* ---- fields ---- */
-.up-fields {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-  gap: 12px;
-  width: 100%;
-}
-
-.up-field {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  font-size: 0.82rem;
-  color: var(--ink-soft);
-}
-
-.up-field input {
-  font-family: "Inter", system-ui, sans-serif;
-  font-size: 0.88rem;
-  color: var(--ink);
-  background-color: #f5f7f1;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  padding: 9px 12px;
-}
-
-[data-theme="dark"] .up-field input {
-  background-color: #1d1f1a;
-}
-
-.up-check {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 0.88rem;
-}
-
-/* ---- buttons ---- */
-.up-btn {
-  font-family: "Space Grotesk", sans-serif;
-  font-weight: 600;
-  font-size: 0.8rem;
-  color: var(--ink);
-  background: none;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  padding: 7px 14px;
-  cursor: pointer;
-  transition:
-    border-color 0.25s cubic-bezier(0.16, 1, 0.3, 1),
-    transform 0.15s cubic-bezier(0.16, 1, 0.3, 1);
-}
-
-.up-btn:hover:not(:disabled) {
-  border-color: var(--blue);
-}
-
-.up-btn:active:not(:disabled) {
-  transform: scale(0.97);
-}
-
-.up-btn:focus-visible {
-  outline: 2px solid var(--blue);
-  outline-offset: 2px;
-}
-
-.up-btn:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
-
-.up-btn--icon {
-  width: 34px;
-  padding: 7px 0;
-}
-
-/* The deeper blue in both themes: white on it stays readable. */
-.up-btn--main {
-  color: #fff;
-  background: #2458e0;
-  border-color: transparent;
-}
-
-.up-btn--big {
-  font-size: 0.95rem;
-  padding: 12px 24px;
 }
 
 .up-bar {
@@ -393,7 +301,7 @@
   gap: 6px 14px;
 }
 
-.up-bar .up-btn--big {
+.up-bar .bud-btn {
   box-shadow: 0 14px 34px -14px rgba(26, 26, 23, 0.55);
 }
 
@@ -402,11 +310,8 @@
 }
 
 /* ---- so far ---- */
-.up-onfile h2 {
-  margin: 14px 0 6px;
-  font-family: "Space Grotesk", sans-serif;
-  font-weight: 600;
-  font-size: 1rem;
+.up-onfile > ul {
+  margin-top: 6px;
 }
 
 .up-onfile > ul > li {
@@ -480,19 +385,13 @@
   .up-item-main {
     grid-column: 1 / -1;
   }
-  .up-btn {
-    min-height: 40px;
-  }
-  .up-btn--icon {
-    width: 40px;
-  }
   .up-rows li {
     grid-template-columns: 52px minmax(0, 1fr) auto;
   }
   .up-imports li {
     grid-template-columns: minmax(0, 1fr) auto;
   }
-  .up-imports .up-btn {
+  .up-imports li > .bud-btn {
     grid-column: 2;
     grid-row: 1 / 3;
   }
@@ -510,7 +409,6 @@
   .is-busy .up-state i {
     animation: none;
   }
-  .up-btn,
   .up-drop {
     transition: none;
   }

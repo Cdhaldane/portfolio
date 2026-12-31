@@ -4,7 +4,6 @@
 //   DELETE                   -> sign out here
 const auth = require("../app-auth");
 
-const publicUser = (u) => ({ id: u.id, name: u.name, email: u.email });
 const wrong = () =>
   new auth.HttpError(401, { error: "That email and password don't match.", code: "wrong_login" });
 
@@ -17,7 +16,7 @@ async function signIn(req, res, sql) {
   await auth.rateLimit(sql, `login:${email}`, 8, 900);
 
   const [user] = await sql`
-    SELECT id, email, name, password_hash FROM app_users
+    SELECT id, email, name, apps, password_hash FROM app_users
      WHERE email = ${email} AND disabled_at IS NULL
   `;
   const ok = user?.password_hash
@@ -33,7 +32,7 @@ async function signIn(req, res, sql) {
     sql`DELETE FROM app_user_codes WHERE expires_at < now()`,
   ]);
   await auth.startSession(req, res, sql, user.id);
-  return res.status(200).json({ ok: true, user: publicUser(user) });
+  return res.status(200).json({ ok: true, user: auth.publicUser(user) });
 }
 
 module.exports = async (req, res) => {
@@ -45,7 +44,7 @@ module.exports = async (req, res) => {
     }
     if (req.method === "GET") {
       const { user } = await auth.requireUser(req);
-      return res.status(200).json({ ok: true, user: publicUser(user) });
+      return res.status(200).json({ ok: true, user: auth.publicUser(user) });
     }
     auth.assertSameOrigin(req);
     const sql = auth.requireSql();

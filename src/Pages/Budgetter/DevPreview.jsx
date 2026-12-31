@@ -137,8 +137,7 @@ const MOCK_SUMMARY = {
   uncategorizedCount: 7,
 };
 
-// Two saved scenarios so the Afford tab's compare table and the "tight vs
-// fits" verdict states are both visible in a screenshot.
+// Two saved plans, so the Afford tab can compare them.
 const MOCK_PLANS = [
   {
     id: 1,
@@ -207,6 +206,15 @@ const IMPORTS = [
   { id: 9, account_id: 2, filename: "2026-05-04-Triangle.pdf", rows: 12, first_date: "2026-04-05", last_date: "2026-05-04" },
 ];
 
+const PEOPLE = {
+  household: { name: "Preview household", canShare: true },
+  people: [
+    { id: YOU, name: "Preview", email: "preview@example.com", isYou: true, status: "in", lastSignIn: "2026-07-20T12:00:00Z", sharesYours: true, canCancel: false },
+    { id: PARTNER, name: "Sam", email: "sam@example.com", isYou: false, status: "in", lastSignIn: "2026-07-18T12:00:00Z", sharesYours: true, canCancel: false },
+    { id: "user_new", name: "Robin", email: "robin@example.com", isYou: false, status: "invited", lastSignIn: null, sharesYours: false, canCancel: true },
+  ],
+};
+
 // A handful of plausible charges for whatever category and month was asked for.
 const transactions = (params) => {
   const category = params.get("category") || "Groceries";
@@ -244,7 +252,14 @@ export async function mockApi(path, { method = "GET", body } = {}) {
     case "recurring":
       return ok({ recurring: MOCK_SUMMARY.recurring });
     case "transactions":
-      return ok({ transactions: url.searchParams.get("offset") > 0 ? [] : transactions(url.searchParams) });
+      if (method !== "GET") return ok({});
+      return ok(
+        url.searchParams.get("offset") > 0
+          ? { transactions: [] }
+          : { transactions: transactions(url.searchParams), months: [...MONTHS].reverse() }
+      );
+    case "people":
+      return ok(method === "GET" ? PEOPLE : { emailed: true });
     case "accounts":
       return method === "POST"
         ? ok({ account: { ...sent, id: 90, member_user_id: sent.memberUserId } })
@@ -289,7 +304,7 @@ export async function mockApi(path, { method = "GET", body } = {}) {
 }
 
 const SESSION = {
-  user: { id: YOU, name: "Preview", email: "preview@example.com" },
+  user: { id: YOU, name: "Preview", email: "preview@example.com", isAdmin: true },
   api: mockApi,
   signOut: () => {},
 };

@@ -7,38 +7,30 @@ import {
   useRef,
   useState,
 } from "react";
-import { useApi } from "../session";
-import { CATEGORIES as CATEGORY_SUGGESTIONS } from "../categories";
+import { failureText, useApi } from "../session";
+import { CATEGORIES } from "../categories";
+import { fmtDay, fmtMoneyExact, monthLong } from "../format";
 import { activeMembers, memberLabel, labelForUserId } from "../members";
 import Dropdown from "../Dropdown";
 import "./TransactionsList.css";
 
 const PAGE_SIZE = 100;
 const EXPORT_PAGE = 500;
+const NO_CATEGORY = "uncategorized";
 
-// posted_date arrives as a "YYYY-MM-DD" string (to_char in the API); slice
-// defensively and format in UTC so viewers west of Greenwich don't see
-// every transaction a day early.
-const formatDate = (iso) => {
-  const key = String(iso).slice(0, 10);
-  return new Date(`${key}T00:00:00Z`).toLocaleDateString(undefined, {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-    timeZone: "UTC",
-  });
-};
+// How much of a charge counts: 100 is all of it, 0 leaves it out of every total.
+const COUNTS = [
+  [100, "All of it"],
+  [75, "75%"],
+  [50, "Half"],
+  [25, "25%"],
+  [0, "Nothing"],
+];
 
-const formatAmount = (cents) => {
-  const abs = (Math.abs(cents) / 100).toLocaleString(undefined, {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  });
-  return cents < 0 ? `+$${abs}` : `$${abs}`;
-};
+const signed = (cents) => `${cents < 0 ? "+" : ""}${fmtMoneyExact(Math.abs(cents))}`;
+const nameOf = (category) => (category === NO_CATEGORY ? "No category" : category);
 
-// Neutralize spreadsheet formula injection when exporting untrusted
-// merchant strings ("=SUM(...)", "@cmd", ...).
+// Merchant names come from outside: a spreadsheet would run "=SUM(...)".
 const csvCell = (value) => {
   let s = String(value ?? "");
   if (/^[=+\-@\t]/.test(s)) s = `'${s}`;
@@ -46,105 +38,87 @@ const csvCell = (value) => {
 };
 
 /*
- * Transaction table with inline category editing, merchant search, category
- * and member filters, and CSV export. Exposes refresh() via ref; calls
- * onMutate after a category edit so the dashboard's summary refetches.
- *
- * `members` comes from the shared household fetch in Budgetter. When more
- * than one person is in the household, every row gains an "added by" credit
- * and a per-member filter appears; solo households never see either.
+ * Every charge, newest first. Tapping one opens the only editor there is: its
+ * category, and how much of it counts. Both save as soon as they're picked.
+ * onMutate then lets the dashboard refetch. The dashboard steers this list
+ * through the ref: refresh() and setFilters().
  */
-const TransactionsList = forwardRef(({ onMutate, members, youUserId }, ref) => {
+const TransactionsList = forwardRef(({ onMutate, onOpenUpload, members, youUserId }, ref) => {
   const api = useApi();
   const [rows, setRows] = useState([]);
-  const [configured, setConfigured] = useState(true);
+  const [months, setMonths] = useState([]); // the ones that have any
   const [loading, setLoading] = useState(true);
   const [hasMore, setHasMore] = useState(false);
   const [error, setError] = useState("");
 
   const [q, setQ] = useState("");
   const [category, setCategory] = useState("");
-  // Combined member filter: "" (everything), "card:<id>" (whose card the
-  // charge is on — ownership), or "added:<id>" (who imported the row —
-  // attribution; a different question, see BUDGETTER.md). In a shared
-  // household it DEFAULTS to your own cards. null = untouched, so the
-  // default can settle once the async household fetch lands without ever
-  // stomping an explicit choice.
+  const [period, setPeriod] = useState(""); // "", "2026-08" or "2026"
+  // Whose: "" (everybody), "card:<id>" (on their account) or "added:<id>" (they
+  // imported it, a different question). null = not touched yet, so "your
+  // accounts" can become the default once the household has loaded.
   const [who, setWho] = useState(null);
   const [exporting, setExporting] = useState(false);
 
-  const [editingId, setEditingId] = useState(null);
-  const [editValue, setEditValue] = useState("");
-  const [editApplyFuture, setEditApplyFuture] = useState(false);
+  const [openId, setOpenId] = useState(null);
   const [saving, setSaving] = useState(false);
+  const [note, setNote] = useState(""); // what the last "do the same" did
 
-  // Split/exclude editor: which row's count-percentage picker is open.
-  const [splitId, setSplitId] = useState(null);
-  const [splitSaving, setSplitSaving] = useState(false);
-
-  // Attribution UI only earns its space in a shared household.
   const memberList = useMemo(() => activeMembers(members || []), [members]);
   const shared = memberList.length > 1;
-
   const effectiveWho = who ?? (shared && youUserId ? `card:${youUserId}` : "");
-  const whoKind = effectiveWho ? effectiveWho.slice(0, effectiveWho.indexOf(":")) : "";
-  const whoId = effectiveWho ? effectiveWho.slice(effectiveWho.indexOf(":") + 1) : "";
-  const cardOf = whoKind === "card" ? whoId : "";
-  const addedBy = whoKind === "added" ? whoId : "";
 
-  // Monotonic sequence: a response only applies if no newer load() started
-  // after it — kills the refresh()-vs-Load-more race (stale page appended
-  // onto a fresh page 0, duplicate keys).
+  const query = useMemo(() => {
+    const params = {};
+    if (q) params.q = q;
+    if (category) params.category = category;
+    if (period) params[period.length === 7 ? "month" : "year"] = period;
+    const [kind, id] = effectiveWho.split(/:(.*)/);
+    if (id) params[kind === "card" ? "cardOf" : "addedBy"] = id;
+    return params;
+  }, [q, category, period, effectiveWho]);
+  const queryRef = useRef(query);
+  queryRef.current = query;
+
+  // An answer only counts if nothing newer was asked since, so a slow page
+  // can't land on top of a fresh list.
   const loadSeq = useRef(0);
-  const filtersRef = useRef({ q: "", category: "", addedBy: "", cardOf: "" });
-  filtersRef.current = { q, category, addedBy, cardOf };
-
   const load = useCallback(
     async (offset = 0) => {
       const seq = ++loadSeq.current;
       setLoading(true);
       setError("");
-      const { q: fq, category: fc, addedBy: fa, cardOf: fo } = filtersRef.current;
-      const params = new URLSearchParams({ limit: String(PAGE_SIZE), offset: String(offset) });
-      if (fq) params.set("q", fq);
-      if (fc) params.set("category", fc);
-      if (fa) params.set("addedBy", fa);
-      if (fo) params.set("cardOf", fo);
-      const { res, data } = await api(`/api/budget/transactions?${params}`
-      );
-      if (seq !== loadSeq.current) return; // superseded by a newer request
+      const params = new URLSearchParams({ ...queryRef.current, limit: PAGE_SIZE, offset });
+      const reply = await api(`/api/budget/transactions?${params}`);
+      if (seq !== loadSeq.current) return;
       setLoading(false);
-      if (!res.ok || !data) {
-        setError(
-          res.status === 0
-            ? "Couldn't reach the API — check your connection and retry."
-            : data?.error || "Couldn't load transactions — try again."
-        );
+      if (!reply.res.ok || !reply.data) {
+        setError(failureText(reply, "Couldn't load the transactions."));
         return;
       }
-      setConfigured(data.configured !== false);
-      setRows((prev) => (offset === 0 ? data.transactions : [...prev, ...data.transactions]));
-      setHasMore(data.transactions.length === PAGE_SIZE);
+      const page = reply.data.transactions;
+      setRows((prev) => (offset === 0 ? page : [...prev, ...page]));
+      if (reply.data.months) setMonths(reply.data.months);
+      setHasMore(page.length === PAGE_SIZE);
     },
     [api]
   );
 
-  // Initial load + debounced reload when filters change. effectiveWho also
-  // moves when the household fetch first lands (the "your cards" default).
   useEffect(() => {
-    const t = setTimeout(() => load(0), q ? 350 : 0);
+    const t = setTimeout(() => load(0), query.q ? 350 : 0);
     return () => clearTimeout(t);
-  }, [load, q, category, effectiveWho]);
+  }, [load, query]);
 
   useImperativeHandle(
     ref,
     () => ({
       refresh: () => load(0),
-      // Used by the dashboard's "All <category> transactions →" jump; the
-      // filter-change effect fires the reload.
-      setFilters: ({ category: cat = "", q: query = "" } = {}) => {
-        setCategory(cat);
-        setQ(query);
+      setFilters: (next) => {
+        setQ("");
+        setCategory(next.category || "");
+        setPeriod(next.period || "");
+        setWho(next.who ?? null);
+        setOpenId(null);
       },
     }),
     [load]
@@ -152,23 +126,21 @@ const TransactionsList = forwardRef(({ onMutate, members, youUserId }, ref) => {
 
   const exportCsv = async () => {
     setExporting(true);
+    setError("");
     const all = [];
-    let offset = 0;
-    for (let page = 0; page < 40; page++) {
-      const params = new URLSearchParams({ limit: String(EXPORT_PAGE), offset: String(offset) });
-      if (q) params.set("q", q);
-      if (category) params.set("category", category);
-      if (addedBy) params.set("addedBy", addedBy);
-      if (cardOf) params.set("cardOf", cardOf);
-      const { res, data } = await api(`/api/budget/transactions?${params}`);
-      if (!res.ok || !data) break;
-      all.push(...data.transactions);
-      if (data.transactions.length < EXPORT_PAGE) break;
-      offset += EXPORT_PAGE;
+    for (let more = true; more; ) {
+      const params = new URLSearchParams({ ...query, limit: EXPORT_PAGE, offset: all.length });
+      const reply = await api(`/api/budget/transactions?${params}`);
+      if (!reply.res.ok || !reply.data) {
+        // Half a file would look like a whole one.
+        setExporting(false);
+        setError(failureText(reply, "Couldn't make the file."));
+        return;
+      }
+      all.push(...reply.data.transactions);
+      more = reply.data.transactions.length === EXPORT_PAGE;
     }
     setExporting(false);
-    if (!all.length) return;
-    const header = "Date,Merchant,Account,Category,Amount,CountedPct,CountedAmount,AddedBy";
     const lines = all.map((r) => {
       const pct = r.count_pct ?? 100;
       return [
@@ -182,8 +154,8 @@ const TransactionsList = forwardRef(({ onMutate, members, youUserId }, ref) => {
         csvCell(r.added_by_name || labelForUserId(r.added_by, memberList, youUserId)),
       ].join(",");
     });
-    const blob = new Blob([`${header}\n${lines.join("\n")}\n`], { type: "text/csv" });
-    const url = URL.createObjectURL(blob);
+    const header = "Date,Merchant,Account,Category,Amount,CountedPct,CountedAmount,AddedBy";
+    const url = URL.createObjectURL(new Blob([`${header}\n${lines.join("\n")}\n`], { type: "text/csv" }));
     const a = document.createElement("a");
     a.href = url;
     a.download = "budgetter-transactions.csv";
@@ -191,277 +163,227 @@ const TransactionsList = forwardRef(({ onMutate, members, youUserId }, ref) => {
     URL.revokeObjectURL(url);
   };
 
-  const startEdit = (row) => {
-    setEditingId(row.id);
-    setEditValue(row.category === "uncategorized" ? "" : row.category);
-    setEditApplyFuture(false);
+  const open = (id) => {
+    setOpenId(id === openId ? null : id);
+    setNote("");
   };
 
-  const cancelEdit = () => {
-    setEditingId(null);
-    setEditValue("");
-    setEditApplyFuture(false);
-  };
-
-  const savePct = async (id, pct) => {
-    setSplitSaving(true);
-    const { res, data } = await api("/api/budget/transactions", {
-      method: "PATCH",
-      body: JSON.stringify({ id, countPct: pct }),
-    });
-    setSplitSaving(false);
-    if (res.ok && data?.ok) {
-      setRows((prev) => prev.map((r) => (r.id === id ? { ...r, count_pct: pct } : r)));
-      setSplitId(null);
-      onMutate?.(); // totals changed — dashboard must refetch
-    } else {
-      setError(data?.error || "Couldn't save that change.");
-    }
-  };
-
-  const saveEdit = async (id) => {
-    const newCategory = editValue.trim();
-    if (!newCategory) return;
+  const save = async (row, change) => {
     setSaving(true);
-    const { res, data } = await api("/api/budget/transactions", {
+    setError("");
+    setNote("");
+    const reply = await api("/api/budget/transactions", {
       method: "PATCH",
-      body: JSON.stringify({ id, category: newCategory, applyToFuture: editApplyFuture }),
+      body: JSON.stringify({ id: row.id, ...change }),
     });
     setSaving(false);
-    if (res.ok && data?.ok) {
-      if (data.backfilled > 0) {
-        load(0);
-      } else {
-        setRows((prev) => prev.map((r) => (r.id === id ? { ...r, category: newCategory } : r)));
-      }
-      cancelEdit();
-      onMutate?.();
-    } else {
-      setError(data?.error || "Couldn't save that category.");
+    if (!reply.res.ok || !reply.data?.ok) {
+      setError(failureText(reply, "Couldn't save that change."));
+      return;
     }
+    setRows((prev) =>
+      prev.map((r) =>
+        r.id === row.id
+          ? { ...r, category: change.category ?? r.category, count_pct: change.countPct ?? r.count_pct }
+          : r
+      )
+    );
+    if (change.applyToFuture) {
+      const others = reply.data.backfilled || 0;
+      setNote(
+        others ? `Done, and sorted ${others} more that had no category.` : "Done. New ones will be sorted the same way."
+      );
+      if (others) load(0);
+    }
+    onMutate?.();
   };
 
-  const hasFilters = Boolean(q || category || effectiveWho);
-
-  if (!configured) {
-    return (
-      <div className="txl-empty">
-        <p>The database isn't configured yet — nothing to show.</p>
-      </div>
-    );
-  }
+  const periods = [
+    ...months.map((m) => ({ value: m, label: monthLong(m) })),
+    ...[...new Set(months.map((m) => m.slice(0, 4)))].map((y) => ({ value: y, label: `All of ${y}` })),
+  ];
+  const filtered = Boolean(q || category || period || effectiveWho);
 
   return (
     <div className="txl">
       <div className="txl-filters">
         <input
           type="search"
-          className="txl-search"
-          placeholder="Search merchants…"
+          className="bud-input txl-search"
+          placeholder="Search"
           value={q}
           onChange={(e) => setQ(e.target.value)}
-          aria-label="Search merchants"
+          aria-label="Search by name"
         />
         <Dropdown
           variant="pill"
-          ariaLabel="Filter by category"
+          ariaLabel="Which month"
+          value={period}
+          onChange={setPeriod}
+          options={[{ value: "", label: "Any time" }, ...periods]}
+        />
+        <Dropdown
+          variant="pill"
+          ariaLabel="Which category"
           value={category}
-          onChange={(v) => setCategory(v)}
+          onChange={setCategory}
           options={[
             { value: "", label: "All categories" },
-            { value: "uncategorized", label: "uncategorized" },
-            ...CATEGORY_SUGGESTIONS.map((c) => ({ value: c, label: c })),
+            { value: NO_CATEGORY, label: "No category" },
+            ...CATEGORIES.map((c) => ({ value: c, label: c })),
           ]}
         />
         {shared && (
           <Dropdown
             variant="pill"
-            ariaLabel="Filter by whose account, or by who added it"
+            ariaLabel="Whose"
             value={effectiveWho}
-            onChange={(v) => setWho(v)}
+            onChange={setWho}
             groups={[
-              { label: "", options: [{ value: "", label: "Everything" }] },
+              { label: "", options: [{ value: "", label: "Everybody's" }] },
               {
                 label: "Whose account",
                 options: memberList.map((m) => ({
                   value: `card:${m.userId}`,
-                  label:
-                    m.userId === youUserId
-                      ? "Your accounts"
-                      : `${memberLabel(m, youUserId)}'s accounts`,
+                  label: m.userId === youUserId ? "Your accounts" : `${memberLabel(m, youUserId)}'s accounts`,
                 })),
               },
               {
-                label: "Who added it",
+                label: "Who uploaded it",
                 options: memberList.map((m) => ({
                   value: `added:${m.userId}`,
-                  label: `Added by ${m.userId === youUserId ? "you" : memberLabel(m, youUserId)}`,
+                  label: `Uploaded by ${m.userId === youUserId ? "you" : memberLabel(m, youUserId)}`,
                 })),
               },
             ]}
           />
         )}
-        <button
-          type="button"
-          className="txl-export"
-          onClick={exportCsv}
-          disabled={exporting || rows.length === 0}
-        >
-          {exporting ? "Exporting…" : "Export CSV"}
+        <button type="button" className="bud-btn" onClick={exportCsv} disabled={exporting || !rows.length}>
+          {exporting ? "Preparing…" : "Download"}
         </button>
       </div>
 
-      {error && rows.length === 0 && !loading ? (
-        <div className="txl-empty">
-          <p>{error}</p>
-          <button type="button" className="txl-more" onClick={() => load(0)}>
-            Retry
-          </button>
+      {error && (
+        <div className="txl-error" role="alert">
+          <p className="bud-error">{error}</p>
+          {!rows.length && (
+            <button type="button" className="bud-btn" onClick={() => load(0)}>
+              Try again
+            </button>
+          )}
         </div>
-      ) : !loading && rows.length === 0 ? (
-        <div className="txl-empty">
-          <p>
-            {hasFilters
-              ? "Nothing matches those filters."
-              : "No transactions yet — upload a statement to get started."}
-          </p>
-        </div>
+      )}
+
+      {!rows.length ? (
+        !error && (
+          <div className="bud-empty">
+            <p>{loading ? "Loading…" : filtered ? "Nothing matches that." : "No transactions yet."}</p>
+            {!loading && !filtered && (
+              <button type="button" className="bud-btn bud-btn--main bud-btn--big" onClick={onOpenUpload}>
+                Upload statements
+              </button>
+            )}
+          </div>
+        )
       ) : (
         <>
-          {error && <p className="txl-error">{error}</p>}
-
-          <div className="txl-table" role="table" aria-label="Transactions">
-            <div className="txl-row txl-row--head" role="row">
-              <span role="columnheader">Date</span>
-              <span role="columnheader">Merchant</span>
-              <span role="columnheader">Account</span>
-              <span role="columnheader">Category</span>
-              <span role="columnheader" className="txl-col-amount">
-                Amount
-              </span>
-            </div>
-
-            {rows.map((row) => {
+          <ul className="txl-list" aria-label="Transactions">
+            {rows.map((row, i) => {
+              const month = String(row.posted_date).slice(0, 7);
+              const newMonth = month !== String(rows[i - 1]?.posted_date).slice(0, 7);
               const pct = row.count_pct ?? 100;
-              const effective = Math.round((row.amount_cents * pct) / 100);
+              const isOpen = openId === row.id;
+              const known = row.category === NO_CATEGORY || CATEGORIES.includes(row.category);
               return (
-              <div
-                className={`txl-row ${pct === 0 ? "txl-row--excluded" : ""}`}
-                role="row"
-                key={row.id}
-              >
-                <span role="cell" className="txl-date">
-                  {formatDate(row.posted_date)}
-                </span>
-                <span role="cell" className="txl-merchant">
-                  {row.merchant_clean}
-                </span>
-                <span role="cell" className="txl-account">
-                  <span className="txl-account-name">{row.account_label}</span>
-                  {shared && row.added_by && (
-                    <span className="txl-addedby">
-                      {labelForUserId(row.added_by, memberList, youUserId)} added this
+                <li key={row.id} className={isOpen ? "is-open" : ""}>
+                  {newMonth && <h2 className="txl-month">{monthLong(month)}</h2>}
+                  <button type="button" className="txl-row" aria-expanded={isOpen} onClick={() => open(row.id)}>
+                    <span className="txl-date">{fmtDay(row.posted_date)}</span>
+                    <span className="txl-what">
+                      <span className="txl-merchant">{row.merchant_clean}</span>
+                      <span className="txl-account">{row.account_label}</span>
                     </span>
-                  )}
-                </span>
-                <span role="cell" className="txl-category">
-                  {editingId === row.id ? (
-                    <span className="txl-edit">
-                      <input
-                        autoFocus
-                        list="budget-category-suggestions"
-                        value={editValue}
-                        maxLength={40}
-                        onChange={(e) => setEditValue(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter") saveEdit(row.id);
-                          if (e.key === "Escape") cancelEdit();
-                        }}
-                      />
-                      <label className="txl-edit-future">
-                        <input
-                          type="checkbox"
-                          checked={editApplyFuture}
-                          onChange={(e) => setEditApplyFuture(e.target.checked)}
-                        />
-                        apply to matching transactions
-                      </label>
-                      <span className="txl-edit-actions">
-                        <button type="button" onClick={() => saveEdit(row.id)} disabled={saving}>
-                          Save
-                        </button>
-                        <button type="button" onClick={cancelEdit}>
-                          Cancel
-                        </button>
-                      </span>
+                    <span className={`txl-category ${row.category === NO_CATEGORY ? "is-missing" : ""}`}>
+                      {nameOf(row.category)}
                     </span>
-                  ) : (
-                    <button
-                      type="button"
-                      className={`txl-badge ${
-                        row.category === "uncategorized" ? "txl-badge--empty" : ""
-                      }`}
-                      onClick={() => startEdit(row)}
+                    <span
+                      className={`txl-amount ${pct === 0 ? "is-out" : row.amount_cents < 0 ? "is-credit" : ""}`}
                     >
-                      {row.category === "uncategorized" ? "+ categorize" : row.category}
-                    </button>
-                  )}
-                </span>
-                <span
-                  role="cell"
-                  className={`txl-amount ${row.amount_cents < 0 ? "txl-amount--credit" : ""}`}
-                >
-                  <button
-                    type="button"
-                    className="txl-amount-btn"
-                    onClick={() => setSplitId(splitId === row.id ? null : row.id)}
-                    title={
-                      pct < 100
-                        ? `Counting ${pct}% of ${formatAmount(row.amount_cents)} — click to change`
-                        : "Click to split or exclude this charge"
-                    }
-                  >
-                    {formatAmount(pct === 0 ? row.amount_cents : effective)}
-                    {pct > 0 && pct < 100 && <span className="txl-pct">{pct}%</span>}
-                    {pct === 0 && <span className="txl-pct">excl.</span>}
+                      <b>{signed(pct === 0 ? row.amount_cents : Math.round((row.amount_cents * pct) / 100))}</b>
+                      {pct < 100 && <small>{pct === 0 ? "doesn't count" : `${pct}% counts`}</small>}
+                    </span>
                   </button>
-                </span>
 
-                {splitId === row.id && (
-                  <div className="txl-split" role="cell">
-                    <span className="txl-split-label">
-                      How much of this counts? (splits, reimbursements)
-                    </span>
-                    <span className="txl-split-btns">
-                      {[100, 75, 50, 25, 0].map((p) => (
+                  {isOpen && (
+                    <div className="txl-edit">
+                      <div className="bud-field">
+                        Category
+                        <Dropdown
+                          ariaLabel={`Category for ${row.merchant_clean}`}
+                          value={row.category}
+                          disabled={saving}
+                          onChange={(next) => next !== row.category && save(row, { category: next })}
+                          options={[
+                            ...(known ? [] : [{ value: row.category, label: row.category }]),
+                            ...CATEGORIES.map((c) => ({ value: c, label: c })),
+                            { value: NO_CATEGORY, label: "No category" },
+                          ]}
+                        />
+                      </div>
+                      <div className="bud-field">
+                        How much of it counts
+                        <div className="bud-switch" role="group" aria-label="How much of it counts">
+                          {COUNTS.map(([value, label]) => (
+                            <button
+                              key={value}
+                              type="button"
+                              className={`bud-switch-btn ${pct === value ? "is-active" : ""}`}
+                              aria-pressed={pct === value}
+                              disabled={saving}
+                              onClick={() => pct !== value && save(row, { countPct: value })}
+                            >
+                              {label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                      {row.category !== NO_CATEGORY && (
                         <button
-                          key={p}
                           type="button"
-                          className={`txl-split-btn ${pct === p ? "is-active" : ""}`}
-                          disabled={splitSaving}
-                          onClick={() => savePct(row.id, p)}
+                          className="bud-link txl-same"
+                          disabled={saving}
+                          onClick={() => save(row, { category: row.category, applyToFuture: true })}
                         >
-                          {p === 100 ? "Full" : p === 0 ? "Exclude" : `${p}%`}
+                          Always use {row.category} for {row.merchant_clean}
                         </button>
-                      ))}
-                    </span>
-                  </div>
-                )}
-              </div>
-            );
+                      )}
+                      {note && (
+                        <p className="bud-done txl-same" role="status">
+                          {note}
+                        </p>
+                      )}
+                      {(pct < 100 || (shared && row.added_by)) && (
+                        <p className="bud-sub txl-same">
+                          {[
+                            pct < 100 && `Full amount ${signed(row.amount_cents)}`,
+                            shared &&
+                              row.added_by &&
+                              `Uploaded by ${labelForUserId(row.added_by, memberList, youUserId)}`,
+                          ]
+                            .filter(Boolean)
+                            .join(" · ")}
+                        </p>
+                      )}
+                    </div>
+                  )}
+                </li>
+              );
             })}
-          </div>
+          </ul>
 
-          <datalist id="budget-category-suggestions">
-            {CATEGORY_SUGGESTIONS.map((c) => (
-              <option key={c} value={c} />
-            ))}
-          </datalist>
-
-          {loading && <p className="txl-hint">Loading…</p>}
-          {hasMore && !loading && (
-            <button type="button" className="txl-more" onClick={() => load(rows.length)}>
-              Load more
+          {(hasMore || loading) && (
+            <button type="button" className="bud-btn txl-more" disabled={loading} onClick={() => load(rows.length)}>
+              {loading ? "Loading…" : "Show more"}
             </button>
           )}
         </>

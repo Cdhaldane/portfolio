@@ -2,6 +2,27 @@
 // format.js (which is money/date text) because these are pure drawing maths —
 // and because two surfaces drawing bars from two copies of `topRoundedBar`
 // would eventually drift apart, which is exactly how a design system rots.
+import { useEffect, useState } from "react";
+
+/**
+ * How wide an element is on screen: `const [ref, width] = useWidth(720)`.
+ * A chart drawn at that width keeps its text at a readable size everywhere.
+ * A hidden tab measures 0, which is ignored.
+ */
+export const useWidth = (fallback) => {
+  const [node, setNode] = useState(null);
+  const [width, setWidth] = useState(fallback);
+  useEffect(() => {
+    if (!node || !window.ResizeObserver) return undefined;
+    const watch = new window.ResizeObserver(([entry]) => {
+      const next = Math.round(entry.contentRect.width);
+      if (next > 0) setWidth(next);
+    });
+    watch.observe(node);
+    return () => watch.disconnect();
+  }, [node]);
+  return [setNode, width];
+};
 
 /** Round a max up to a clean axis top: 1, 2, 2.5, 5 or 10 x a power of ten. */
 export const niceMax = (v) => {
@@ -22,12 +43,6 @@ export const topRoundedBar = (x, y, w, h) => {
   const r = Math.min(4, h, w / 2);
   const yb = y + h;
   return `M ${x} ${yb} L ${x} ${y + r} Q ${x} ${y} ${x + r} ${y} L ${x + w - r} ${y} Q ${x + w} ${y} ${x + w} ${y + r} L ${x + w} ${yb} Z`;
-};
-
-/** Same shape rotated: rounded RIGHT end, square left, for horizontal bars. */
-export const endRoundedBar = (x, y, w, h) => {
-  const r = Math.min(4, w, h / 2);
-  return `M ${x} ${y} L ${x + w - r} ${y} Q ${x + w} ${y} ${x + w} ${y + r} L ${x + w} ${y + h - r} Q ${x + w} ${y + h} ${x + w - r} ${y + h} L ${x} ${y + h} Z`;
 };
 
 /**

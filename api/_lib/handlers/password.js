@@ -39,7 +39,7 @@ async function setPassword(req, res, sql, email) {
   const problem = auth.passwordProblem(req.body?.password);
   if (problem) throw bad(problem);
   const [user] = await sql`
-    SELECT id, email, name FROM app_users WHERE email = ${email} AND disabled_at IS NULL
+    SELECT id, email, name, apps FROM app_users WHERE email = ${email} AND disabled_at IS NULL
   `;
   if (!user || !(await auth.useCode(sql, user.id, req.body?.code))) {
     throw bad("That code is wrong or has run out. Ask for a new one.");
@@ -51,7 +51,7 @@ async function setPassword(req, res, sql, email) {
     sql`DELETE FROM app_user_sessions WHERE user_id = ${user.id}`,
   ]);
   await auth.startSession(req, res, sql, user.id);
-  return res.status(200).json({ ok: true, user: { id: user.id, name: user.name, email: user.email } });
+  return res.status(200).json({ ok: true, user: auth.publicUser(user) });
 }
 
 module.exports = async (req, res) => {

@@ -36,18 +36,21 @@ What that implies:
 ## 2. Who it's for
 
 The owner plus at most a handful of invited people. This is load-bearing:
-there is no sign-up. People are added by hand (`node scripts/app-users.js add
-<email> "<Name>"`) and choose their own password with a code sent to their
-email. There is deliberately no self-serve anything.
+there is no sign-up. The admin invites people in the **Admin tab** (or with
+`node scripts/app-users.js add <email> "<Name>"`); an email brings them a code,
+and with it they choose their own password. There is deliberately no self-serve
+anything.
 
 **Households.** Money is rarely a solo activity, so the unit of ownership is
 a *household*, not a person: one shared ledger with one or more members, all
 of whom can read and write everything in it. Two people in a household see
 identical numbers — there is no per-member private view, by design.
 
-Joining is deliberately two-locked. A sign-in gets you *into
-Budgetter* (with your own empty household); an **invite code** minted by a
-household owner is what gets you into *their* household. Codes are single
+An invitation from the Admin tab can put somebody straight into the admin's
+household ("Everything in …") or leave them on their own ("Only their own
+money"). Somebody who already has a sign-in joins with a code: a sign-in gets
+you *into Budgetter* (with your own empty household); a **household code**
+minted by its owner is what gets you into *their* household. Codes are single
 use, expire in 7 days, and are stored only as a sha256 hash — the plaintext
 is shown to the inviter once and can never be looked up again. A leaked
 database row is not redeemable.
@@ -65,8 +68,9 @@ The React route is cosmetic; **the API is the security boundary.**
 | Layer | Mechanism |
 |---|---|
 | Identity | Our own `app_users` table (`api/_lib/app-auth.js`). Passwords are scrypt hashes. A session is a random token in an HttpOnly, SameSite=Lax cookie; the database keeps only its SHA-256. Writes must come from this site's own origin |
-| Password codes | 8 characters, 30 minutes, single use, stored hashed, sent by email. Asking for one never says whether the address exists. Sign-ins and codes are rate limited (`app_rate`) |
+| Password codes | 8 characters, 30 minutes (7 days in an invitation), single use, stored hashed, sent by email. Asking for one never says whether the address exists. Sign-ins and codes are rate limited (`app_rate`) |
 | Authorization | `app_users.apps` names the tools a person may open, checked in `requireUser()`; empty = none. `disabled_at` shuts somebody out at once |
+| Admin | `admin` in `app_users.apps`, given only by `node scripts/app-users.js admin <email>`, never by the site. `/api/budget/people` checks it on every call. It is about access: it returns no spending and never the invitation code. The admin can't turn themselves off |
 | Tenancy | Every table carries `household_id`; every query filters by the household `resolveHousehold()` derives from the verified caller. A caller can never name a household — no request field is ever used as a tenancy key |
 | Attribution | `user_id` survives on every table as "which member created this row" (never a filter). Departed members keep resolving to a name |
 | Invites | Single-use, 7-day, sha256-hashed codes; owner-only to mint or revoke, capped at 5 live at once. Redeeming still requires a session |
@@ -86,17 +90,24 @@ like `user_…` on old rows.
 
 - **Frontend:** CRA SPA. `/budgetter` is a lazy chunk behind `BudgetGate`
   (own sign-in form). Seven tabs — Dashboard, Upload, Ask, Transactions,
-  Income & bills, Afford, Household — **each showing only its own panel**, all
+  Income & bills, Afford, Household — plus Admin for the admin, **each showing
+  only its own panel**. The open tab is in the address (`/budgetter#upload`),
+  so a reload stays put and Back goes to the last tab. All are
   kept mounted (toggled with `hidden`; `.bud [hidden]` is `!important` because
   a panel's own `display` once showed it under every tab) with
   bidirectional refresh wiring (imports and category edits refresh the
   dashboard; dashboard mutations refresh the list; the Afford planner pushing
-  a purchase into Monthly payments refreshes both the dashboard and the
-  already-mounted Monthly list; a household join refreshes everything, since
+  a purchase into the bills refreshes both the dashboard and the
+  already-mounted Income & bills lists; a household join refreshes everything, since
   it swaps the whole ledger). The `/api/budget/household` fetch lives in
   `Budgetter.jsx` rather than in the panel, because the Transactions list
   needs the same member names to render "added by" — one request, one source
   of truth.
+- **Styles:** `ui.css` holds what every tab is made of (`.bud-btn`,
+  `.bud-card`, `.bud-field`, `.bud-switch` …); a tab's own stylesheet only adds
+  what is its own. `Budgetter.jsx` imports it before the panels, so a panel's
+  rule wins. Anything that takes data or access away goes through
+  `ConfirmButton`, which asks in place.
 - **API:** ONE Vercel serverless function — `api/budget/[action].js` — that
   dispatches to per-route handlers in `api/_lib/handlers/` (Hobby plan caps
   deployments at 12 functions and counts files, so all the budget routes
@@ -106,6 +117,7 @@ like `user_…` on old rows.
   `budget-db.js` (Neon client + schema), `budget-normalize.js`
   (validation/cleanup/categorization — pure), `budget-import.js` (what an
   upload would do, shared by the preview, the save and Claude's check),
+  `handlers/people.js` (the Admin tab: invite, resend, turn off and on),
   `budget-claude.js` (every call to Claude) and `budget-ask.js` (the lookups
   behind the Ask tab). The pure modules are unit-tested
   via `npm run test:api` (node's built-in runner — CRA's jest only collects
@@ -381,8 +393,10 @@ server.
   (single-use, 7-day, hash-only storage), member list with display names,
   owner-only invite/revoke/remove, soft removal that preserves attribution
 - ✅ Attribution: every row records the member who created it; the
-  Transactions list shows "… added this" and filters by member (both hidden
+  Transactions list says who uploaded a row and filters by it (both hidden
   in a solo household), and the CSV export carries an `AddedBy` column
+- ✅ Admin tab: invite people by email, send the invitation again, take it back,
+  turn somebody's access off and on
 - ✅ Per-person view: cards are assigned to a member (`member_user_id`), so
   spend-per-person is correct no matter who uploaded the statement
 - ✅ Household / per-member scope: in a shared household the dashboard has
@@ -401,6 +415,8 @@ server.
 - ✅ Saved-by-month chart: diverging bars around a $0 baseline (sage above,
   coral below — position carries the sign, words ride in the tooltip/labels)
   tracking income − money out per month or year in the active scope.
+  Both dashboard charts share `Dashboard/PeriodChart.jsx` and are drawn at
+  their real width, so twelve months fit a phone without scrolling.
 - ✅ Custom dropdown (`src/Pages/Budgetter/Dropdown.jsx`, `.bdd-*`) replaces
   every native `<select>`: the OS paints native option popups, which ignored
   the theme entirely (grey-on-white options in dark mode). ARIA select-only
@@ -435,13 +451,15 @@ server.
   the statement's own running balance, so a misread digit or a dropped minus
   sign is caught on the exact row that caused it.
 - ✅ Auto-categorization: ~95 built-in rules + personal overrides + backfill
-- ✅ Dashboard: KPI tiles (latest month + delta + sparkline, fixed monthly,
-  average, uncategorized), stacked card+fixed bar chart (12 months / years),
-  per-period category breakdown, top merchants, MoM movers,
-  subscription detection ("looks recurring — track it?")
+- ✅ Dashboard: tiles (spent, income, saved, without a category) for the chosen
+  month or year, stacked card+fixed bar chart (12 months / years), category
+  breakdown, top merchants, what changed, subscription detection. A tile or a
+  category opens Transactions with the same filters
 - ✅ Budgets: per-category monthly caps with over-budget states
-- ✅ Monthly payments: CRUD for fixed costs, end-vs-delete semantics,
-  next-30-days due list, free-text "paid from" account label (chequing /
+- ✅ Income & bills (`Recurring/MoneyPanel.jsx`, once for each): one form adds
+  and changes; Stop ends an item and keeps its past, Bring back undoes that,
+  Delete takes it out of the past too. "Starting later" and "Ended" are their
+  own lists. For bills a next-30-days due list and a free-text "paid from" account label (chequing /
   joint / a card) with datalist suggestions — display + reconciliation
   only, no dashboard math reads it
 - ✅ Income & savings: cadence-normalized income sources (weekly/biweekly/
@@ -449,8 +467,9 @@ server.
   running total, income benchmark ticks on the spend chart (bar above the
   tick = overspent), savings line in Insights, and a "fixed + budgets vs
   income" planning pulse under Budgets
-- ✅ Transactions: search, category filter, inline edit w/ apply-to-future,
-  split/exclude (count 0–100% of any charge), CSV export
+- ✅ Transactions: search, month / category / whose filters, tap a row to change
+  its category or how much of it counts (all, half, none), "Always use …" for
+  the next ones, CSV export
   (formula-injection-safe, includes counted amounts)
 - ✅ **Afford — big-purchase planner** (built for the car question): price /
   tax / cash down / trade-in / APR / term / running costs in, and out comes
@@ -458,18 +477,18 @@ server.
   monthly limit for everything the vehicle costs**, derived from a trailing
   6-month baseline of real statements and bills (the current, usually partial,
   month is dropped so the recommendation can't be flattered by an incomplete
-  statement). Four tiers — recommended / comfortable / stretch / ceiling —
-  plus the 20/4/10 rule of thumb (all transport under 10% of income), where
-  `recommended = min(half your spare cash, 10% of income)`. Surplus uses the
+  statement). The limit is `min(half your spare cash, 10% of income)`, the
+  second being the 20/4/10 rule of thumb. The answer stands beside the form and
+  follows every keystroke. Surplus uses the
   dashboard's exact "saved this month" definition, so the two surfaces can't
   disagree. Also: the *leanest* month as a stress test, the affordable sticker
   price at the current rate/term/down, months-of-saving runway for the down
   payment, a projected before/after monthly-outflow chart against income, a
-  balance-vs-cash-paid chart over the whole term, the principal/interest
-  split, a full payment schedule, and side-by-side comparison of saved
-  scenarios (household-shared, max 12). "Bought it" writes the payment (with
-  its real end month) and the insurance into Monthly payments — never fuel or
-  maintenance, which arrive as card charges and would double-count
+  balance-vs-cash-paid chart over the whole term (`Afford/AffordCharts.jsx`),
+  a full payment schedule, and side-by-side comparison of saved
+  plans (household-shared, max 12). "Bought it" writes the payment (with
+  its real end month) and the insurance into the bills — never fuel or
+  upkeep, which arrive as card charges and would double-count
 - ✅ "So far" on the Upload tab: the dates each account covers and its imports
 - ✅ Bill reminder emails: daily cron, grouped per household and sent to every
   member, N days before each due date (see the reminders section above)

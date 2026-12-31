@@ -8,6 +8,8 @@ import { Answer } from "./Ask/AskPanel";
 import { mockApi } from "./DevPreview";
 import Budgetter from "./Budgetter";
 
+jest.setTimeout(20000); // the whole page is on screen, and finding things in it is slow
+
 /*
  * The page from the first tap to the text on screen. Only the server is made
  * up, and so are all the names and numbers.
@@ -18,7 +20,7 @@ const ok = (data) => ({ res: { ok: true, status: 200 }, data: { ok: true, ...dat
 const failed = (status, error) => ({ res: { ok: false, status }, data: { error } });
 
 /** `answers` replaces what some endpoints say: { check: (sent) => reply }. */
-async function open(answers = {}) {
+async function open(answers = {}, user = {}) {
   calls.length = 0;
   const api = async (path, options = {}) => {
     const name = path.split("?")[0].split("/").pop();
@@ -30,7 +32,7 @@ async function open(answers = {}) {
   // Every tab loads its own data on the way in; let that settle first.
   await act(async () => {
     render(
-      <SessionContext.Provider value={{ user: { id: "user_preview", name: "Alex" }, api, signOut: () => {} }}>
+      <SessionContext.Provider value={{ user: { id: "user_preview", name: "Alex", ...user }, api, signOut: () => {} }}>
         <Budgetter />
       </SessionContext.Provider>
     );
@@ -46,6 +48,11 @@ const goodReview = {
 const sentTo = (name, method = "POST") => calls.filter((c) => c.name === name && c.method === method).map((c) => c.sent);
 const tab = (name) =>
   fireEvent.click(within(screen.getByRole("navigation", { name: "Budgetter sections" })).getByRole("button", { name }));
+const press = async (name, where = visible()) => {
+  await act(async () => {
+    fireEvent.click(within(where).getByRole("button", { name }));
+  });
+};
 const visible = () => document.querySelector("[data-tab]:not([hidden])");
 const soon = (check) => waitFor(check, { timeout: 5000 });
 
@@ -65,8 +72,12 @@ const files = () => within(screen.getByRole("list", { name: "Files" })).getAllBy
 
 beforeAll(() => {
   window.matchMedia = window.matchMedia || (() => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
+  Element.prototype.scrollIntoView = Element.prototype.scrollIntoView || (() => {}); // not in this jsdom
   global.ResizeObserver = global.ResizeObserver || class { observe() {} unobserve() {} disconnect() {} };
 });
+
+// The open tab is in the address, which outlives a test.
+beforeEach(() => window.history.replaceState(null, "", "/budgetter"));
 
 test("each tab shows its own panel and nothing else", async () => {
   await open();
@@ -74,8 +85,9 @@ test("each tab shows its own panel and nothing else", async () => {
   const only = {
     Upload: "Drop statements here, or tap to choose",
     Ask: "Ask about your spending",
-    "Income & bills": "Per month",
-    Household: "People",
+    "Income & bills": "Add income",
+    Afford: "Monthly payment",
+    Household: "Whose account is whose",
   };
   for (const [name, text] of Object.entries(only)) {
     tab(name);
@@ -178,15 +190,15 @@ test("a statement already saved in another account isn't saved twice by accident
 test("an old import can be taken back, after asking", async () => {
   await open();
   tab("Upload");
-  const confirm = jest.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
   fireEvent.click(await screen.findByRole("button", { name: /^Amex Gold Aug/ }));
-  const [first] = screen.getAllByRole("button", { name: "Remove" });
-  fireEvent.click(first);
+  const first = () => screen.getByText("2026-07-17.pdf").closest("li");
+  await press("Remove", first());
+  expect(first()).toHaveTextContent("Its 39 transactions are deleted.");
+  await press("Cancel", first());
   expect(sentTo("upload", "DELETE")).toHaveLength(0);
-  fireEvent.click(first);
+  await press("Remove", first());
+  await press("Remove", first());
   await soon(() => expect(calls.find((c) => c.method === "DELETE").path).toBe("/api/budget/upload?batchId=11"));
-  await soon(() => expect(screen.getAllByRole("button", { name: "Remove" })[0]).toBeEnabled());
-  confirm.mockRestore();
 });
 
 test("a bank it hasn't seen gets a new account, added once", async () => {
@@ -275,4 +287,121 @@ test("signing in, and choosing a password with a code", async () => {
     { action: "set", email: "alex@example.ca", code: "ABCD-EFGH", password: "a longer password" },
   ]);
   expect(onSignedIn).toHaveBeenCalledWith({ id: "a", name: "Alex" });
+});
+
+test("an invitation's link opens the form ready for the code", async () => {
+  window.history.replaceState(null, "", "/budgetter#invite");
+  const request = jest.fn(async () => ok({ user: { id: "a", name: "Robin" } }));
+  const onSignedIn = jest.fn();
+  render(<SignInForm onSignedIn={onSignedIn} request={request} />);
+  const type = (label, value) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
+  type("Email", "robin@example.com");
+  type("Code", "ABCD-EFGH");
+  type(/New password/, "a longer password");
+  await press("Save and sign in", document.body);
+  expect(JSON.parse(request.mock.calls[0][1].body)).toEqual({
+    action: "set",
+    email: "robin@example.com",
+    code: "ABCD-EFGH",
+    password: "a longer password",
+  });
+  expect(onSignedIn).toHaveBeenCalledWith({ id: "a", name: "Robin" });
+});
+
+test("only the admin has the Admin tab", async () => {
+  window.history.replaceState(null, "", "/budgetter#admin");
+  await open();
+  expect(screen.queryByRole("button", { name: "Admin" })).toBeNull();
+  expect(visible().dataset.tab).toBe("dashboard");
+  expect(calls.some((c) => c.name === "people")).toBe(false);
+});
+
+test("the admin invites somebody, and turns somebody's access off after asking", async () => {
+  await open({}, { isAdmin: true });
+  tab("Admin");
+  await soon(() => expect(within(visible()).getByText("robin@example.com")).toBeInTheDocument());
+  const type = (label, value) =>
+    fireEvent.change(within(visible()).getByLabelText(label), { target: { value } });
+  type("Name", "Kim ");
+  type("Email", "kim@example.com");
+  await press("Send invitation");
+  expect(sentTo("people")).toEqual([{ action: "invite", name: "Kim", email: "kim@example.com", share: false }]);
+  expect(within(visible()).getByRole("status")).toHaveTextContent("Invitation sent to Kim.");
+
+  const sam = () => within(visible()).getByText("sam@example.com").closest("li");
+  await press("Turn off", sam());
+  expect(sentTo("people", "PATCH")).toHaveLength(0);
+  await press("Turn off", sam());
+  expect(sentTo("people", "PATCH")).toEqual([{ id: "user_partner", off: true }]);
+  // Nobody can lock themselves out.
+  const you = within(visible()).getByText("preview@example.com").closest("li");
+  expect(within(you).queryAllByRole("button")).toHaveLength(0);
+});
+
+test("the open tab is in the address, and going back goes to the last one", async () => {
+  window.history.replaceState(null, "", "/budgetter#household");
+  await open();
+  expect(visible().dataset.tab).toBe("household");
+  tab("Transactions");
+  expect(window.location.hash).toBe("#transactions");
+  await act(async () => {
+    window.history.replaceState(null, "", "/budgetter#household");
+    window.dispatchEvent(new PopStateEvent("popstate"));
+  });
+  expect(visible().dataset.tab).toBe("household");
+});
+
+test("a transaction's category changes with one tap in its row", async () => {
+  await open();
+  tab("Transactions");
+  const [row] = await within(visible()).findAllByRole("button", { name: /FRESHCO/ });
+  fireEvent.click(row);
+  fireEvent.click(within(visible()).getByRole("combobox", { name: /^Category for FRESHCO/ }));
+  await act(async () => {
+    fireEvent.click(screen.getByRole("option", { name: "Dining" })); // the list floats above the page
+  });
+  expect(sentTo("transactions", "PATCH")).toEqual([{ id: 1, category: "Dining" }]);
+  await press("Half");
+  expect(sentTo("transactions", "PATCH")[1]).toEqual({ id: 1, countPct: 50 });
+});
+
+test("income and bills are added, changed and stopped from their own row", async () => {
+  await open();
+  tab("Income & bills");
+  const bills = await within(visible()).findByRole("region", { name: "Bills" });
+  await soon(() => expect(within(bills).getByText("Mortgage")).toBeInTheDocument());
+
+  await press("Add a bill", bills);
+  const type = (label, value) => fireEvent.change(within(bills).getByLabelText(label), { target: { value } });
+  type("Name", "Water");
+  type("Amount per month", "$41.50");
+  type(/Day it's due/, "9");
+  await press("Add", bills);
+  expect(sentTo("recurring")[0]).toMatchObject({ label: "Water", amountCents: 4150, dueDay: 9, category: "Bills", onCard: false });
+
+  await press("Edit Mortgage", bills);
+  type("Amount per month", "1900");
+  await press("Save", bills);
+  // Whose it is wasn't touched, so it isn't sent.
+  expect(sentTo("recurring", "PATCH")[0]).toMatchObject({ id: 1, amountCents: 190000 });
+  expect(sentTo("recurring", "PATCH")[0]).not.toHaveProperty("memberUserId");
+
+  await press("Edit Mortgage", bills);
+  await press("Stop", bills);
+  await press("Stop", bills);
+  const [, stopped] = sentTo("recurring", "PATCH");
+  expect(Object.keys(stopped)).toEqual(["id", "endMonth"]);
+  expect(stopped.endMonth).toMatch(/^\d{4}-\d{2}$/);
+});
+
+test("a plan that was bought becomes two bills", async () => {
+  await open();
+  tab("Afford");
+  await soon(() => expect(within(visible()).getByText("Bought it?")).toBeInTheDocument());
+  await press("Add it to your bills");
+  const [payment, insurance] = sentTo("recurring");
+  expect(payment).toMatchObject({ label: "New car payment", category: "Transport", onCard: false });
+  expect(payment.endMonth > payment.startMonth).toBe(true);
+  expect(insurance).toMatchObject({ label: "New car insurance", amountCents: 15000, endMonth: null });
+  expect(within(visible()).getByRole("status")).toHaveTextContent("Added New car payment");
 });
