@@ -32,12 +32,14 @@ export const BATTERY = 0x2a31;
 
 /**
  * The battery record with the serial number raised by one: how the gateway learns that a new battery of the
- * same size and kind is in. Null when the record does not end in a maker's code and ten digits.
+ * same size and kind is in. Makers also print serials such as 310314E04G; there the last digit goes up. Null
+ * when the record does not end in a maker's code and such a serial.
  */
 export function nextBattery(data) {
   const tail = String.fromCharCode(...data.slice(-13));
-  if (!/^[A-Z0-9]{3}\d{10}$/.test(tail)) return null;
-  const serial = String((Number(tail.slice(3)) + 1) % 1e10).padStart(10, "0");
+  const old = tail.slice(3);
+  if (!/^[A-Z0-9]{13}$/.test(tail) || old.replace(/\D/g, "").length < 6) return null;
+  const serial = /^\d+$/.test(old) ? String((Number(old) + 1) % 1e10).padStart(10, "0") : old.replace(/\d(?=\D*$)/, (d) => String((Number(d) + 1) % 10));
   const next = Uint8Array.from(data);
   next.set(Uint8Array.from(serial, (c) => c.charCodeAt(0)), data.length - 10);
   return next;

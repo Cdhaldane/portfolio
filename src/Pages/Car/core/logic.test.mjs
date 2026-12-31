@@ -6,6 +6,7 @@ import { CAYENNE, GOLF } from "./cars.mjs";
 import { FAULTS, OK, SILENT } from "./carLink.mjs";
 import { FaultText, numberToPCode } from "./faultText.mjs";
 import { SIMOS_CODES } from "./golfCodes.mjs";
+import { golfNumber } from "./golfNumbers.mjs";
 import { diffScans, reportText } from "./report.mjs";
 import { broadcastSpeeds, chargeVerdict, engineVerdict, handleVerdict, thermostatVerdict, trimPhase, trimVerdict, wheelVerdict } from "./verdicts.mjs";
 import { DropoutTracker, duration } from "./watch.mjs";
@@ -170,8 +171,45 @@ test("what a drive can show", () => {
   assert.match(after({ kn1: null, kn2: null, kn3: null, kn4: null }).title, /Boost follows/);
 });
 
+const TABLE = readFileSync(new URL("../../../../public/assets/car/dtc.txt", import.meta.url), "utf8");
+
+test("the Golf's units send numbers of their own", () => {
+  const texts = new FaultText(TABLE);
+  const code = (id, number) => texts.describeUds(number, id, GOLF)[0];
+  // Printed side by side in published scans of the same units.
+  assert.deepEqual([0x5397, 0x5398, 0x538c, 0x538d, 0x3a44, 0x4d8e].map((n) => code("01", n)), ["P3023", "P3022", "P3019", "P3018", "P0420", "U0212"]);
+  assert.deepEqual([code("02", 21222), code("19", 197169), code("13", 1076), code("13", 2068)], ["U0212", "U108E", "U1121", "U1123"]);
+  assert.deepEqual(["42", "52"].map((id) => texts.describeUds(65799, id, GOLF)), Array(2).fill(["B177501", "Door entry lights: general electrical failure"]));
+  // The same number means something else, or nothing known, in another unit.
+  assert.deepEqual(texts.describeUds(21222, "09", GOLF), ["VW 21222", "This unit's own fault number, meaning not on file"]);
+  assert.equal(code("65", 0x802102), "VW 8397058");
+  // Airbag, headlights and keyless access send the code itself.
+  assert.deepEqual([code("15", 0x90001b), code("55", 0x508231), code("732", 0x917011)], ["B10001B", "C108231", "B117011"]);
+  assert.equal(texts.describeUds(0x042000, "01", CAYENNE)[0], "P042000");
+
+  let known = 0;
+  for (let n = 14000; n < 32000; n++) {
+    if (!golfNumber("01", n)) continue;
+    known++;
+    assert.notEqual(texts.describeUds(n, "01", GOLF)[1], "No description on file", String(n));
+  }
+  assert.equal(known, 657);
+});
+
+test("a scan saved with wrong names is read again", () => {
+  const texts = new FaultText(TABLE);
+  const fault = (code, raw) => ({ code, text: "", status: "stored", active: false, raw, note: null });
+  const m = (id, ...faults) => ({ ...module(id, FAULTS), faults });
+  const saved = report(m("OBD", fault("P0420", "service 07")), m("19", fault("P030231", "030231 status 08")));
+  const [obd, gateway] = texts.reread(saved, GOLF).modules;
+  assert.deepEqual(obd, saved.modules[0]);
+  assert.equal(gateway.faults[0].code, "U108E");
+  assert.equal(gateway.faults[0].status, "stored");
+  assert.match(gateway.faults[0].note, /clock spring/);
+});
+
 test("every engine code is explained, and can be looked up", () => {
-  const texts = new FaultText(readFileSync(new URL("../../../../public/assets/car/dtc.txt", import.meta.url), "utf8"));
+  const texts = new FaultText(TABLE);
   assert.equal(Object.keys(SIMOS_CODES).length, 111);
   for (const [code, text] of Object.entries(SIMOS_CODES)) {
     assert.match(code, /^[PCBU][0-3][0-9A-F]{3}$/);

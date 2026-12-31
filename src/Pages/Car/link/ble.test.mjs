@@ -142,7 +142,9 @@ test("what the browser says when no adapter was chosen", async () => {
   saying("NotFoundError", "User cancelled the requestDevice() chooser.");
   assert.equal(await pickAdapter(), null);
   saying("NotFoundError", "Web Bluetooth API globally disabled.");
-  await assert.rejects(pickAdapter(), /switched off for websites/);
+  const log = new SessionLog();
+  await assert.rejects(pickAdapter(true, log), /switched off for websites/);
+  assert.match(log.text(), /device list, everything: NotFoundError: Web Bluetooth API globally disabled\./);
   saying("NotFoundError", "Bluetooth adapter not available.");
   await assert.rejects(pickAdapter(), /Turn Bluetooth on/);
   saying("NotFoundError", "User denied the browser permission to scan for Bluetooth devices.");

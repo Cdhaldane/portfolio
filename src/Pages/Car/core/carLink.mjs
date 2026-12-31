@@ -6,6 +6,8 @@ import { FROZEN, frozenCode, parseChecks, parseNames, parseReadiness, parseResul
 import { AdapterTimeout, BusError, CarMoving, IoError, LinkLost, NoAnswer, NotReady, Refused, SpeaksKwp1281 } from "./errors.mjs";
 import { CLEAR, mayChange } from "./guard.mjs";
 import { IsoTpLink, KlineLink, KwpClient } from "./kwp.mjs";
+import { kwpStatus } from "./faultText.mjs";
+import { exchanges } from "./log.mjs";
 import { parseCodes, supported } from "./obd.mjs";
 import { CODING } from "./services.mjs";
 import { Mutex, time } from "./time.mjs";
@@ -48,6 +50,9 @@ const PER_REQUEST = 3;
 export const EXPLORE_END = 0xefff;
 /** The mark of a chassis number, wherever a unit keeps it. */
 const VIN = /[A-HJ-NPR-Z0-9]{17}/;
+
+/** Lines of log kept with a unit that said something and still could not be read. */
+const MAX_TRACE = 60;
 
 const lowerFirst = (s) => s.charAt(0).toLowerCase() + s.slice(1);
 const isPingAnswer = (d) => d.length >= 3 && (d[1] === 0x7e || (d[1] === 0x7f && d[2] === 0x3e));
@@ -128,6 +133,16 @@ export class CarLink {
     const r = await this._engineValue(0x0d, 1);
     if (!r) throw new IoError("The engine computer does not say whether the car stands still. Is the ignition on?");
     if (r[0] > 0) throw new CarMoving(r[0]);
+  }
+
+  /** Refuses when the car is known to move. For when the engine computer may be out of reach. */
+  async _refuseMoving() {
+    try {
+      await this._requireParked();
+    } catch (e) {
+      if (!(e instanceof IoError) || e instanceof CarMoving || e instanceof LinkLost || e instanceof AdapterTimeout) throw e;
+      this.log.note("the engine computer is out of reach, so the driver's word counts that the car is parked");
+    }
   }
 
   /** The data of one live value, asked for again when an answer gets lost, or null. */
@@ -362,7 +377,7 @@ export class CarLink {
       }
       for (const f of await unless([Refused, NoAnswer], [], () => client.faults())) {
         const d = await unless([Refused, NoAnswer], null, () => client.extended(f.code));
-        out.push(`fault ${f.text} status ${hex2(f.status)}: ${d ? hex(d.slice(2)) : "no details"}`);
+        out.push(`fault ${f.code.toString(16).toUpperCase().padStart(6, "0")} status ${hex2(f.status)}: ${d ? hex(d.slice(2)) : "no details"}`);
       }
       return out;
     });
@@ -377,17 +392,23 @@ export class CarLink {
    * type before moving to the next, because changing the adapter's protocol is slow.
    *
    * @param thorough also try the slow K-line starts for units that never answered
+   * @param lead     a lead takes pin 3 of the plug to the adapter's K-line. Many leave the CAN pins out, so only
+   *                 the K-line is asked, and it is up to the driver that the car stands still.
    */
-  async scan(car, modules, { thorough = false, onResult = () => {}, onStep = () => {} } = {}) {
+  async scan(car, modules, { thorough = false, lead = false, onResult = () => {}, onStep = () => {} } = {}) {
     const results = new Map();
     const tried = new Map();
+    /** What silent units said all the same. */
+    const said = new Map();
     const run = { deadBus: 0 };
-    if (modules.some((m) => m.onlyParked)) await this._locked(() => this._requireParked());
+    if (modules.some((m) => m.onlyParked)) await this._locked(() => (lead ? this._refuseMoving() : this._requireParked()));
 
     const attempt = async (m, route) => {
       onStep(`${m.name}: ${routeLabel(route)}`);
+      const from = this.log.count;
       const r = await this._locked(() => this._tryRead(car, m, route, run));
       if (r.state === SILENT) {
+        said.set(m.id, [...(said.get(m.id) || []), ...exchanges(this.log.since(from))]);
         tried.set(m.id, [...(tried.get(m.id) || []), r.message || routeLabel(route)]);
         return;
       }
@@ -398,7 +419,7 @@ export class CarLink {
 
     for (const m of modules) {
       const known = this.routes.getRoute(car.id, m.id);
-      if (known) await attempt(m, known);
+      if (known && (!lead || known.kind === "kline")) await attempt(m, known);
     }
 
     const stages = [
@@ -409,7 +430,7 @@ export class CarLink {
       (r) => r.kind === "kline" && !r.fast,
       (r) => r.kind === "kline" && r.fast,
     ];
-    for (const inStage of thorough ? stages : stages.slice(0, 4)) {
+    for (const inStage of lead ? stages.slice(4) : thorough ? stages : stages.slice(0, 4)) {
       for (const m of modules) {
         if (results.has(m.id)) continue;
         const known = this.routes.getRoute(car.id, m.id);
@@ -420,7 +441,9 @@ export class CarLink {
     for (const m of modules) {
       if (results.has(m.id)) continue;
       const how = [...new Set(tried.get(m.id) || [])].join("; ");
-      const r = { id: m.id, name: m.name, state: SILENT, route: null, ident: null, faults: [], message: [how, m.hint].filter(Boolean).join(". ") || null };
+      const trace = (said.get(m.id) || []).slice(0, MAX_TRACE);
+      const why = trace.length || lead ? m.hint : m.whySilent || m.hint;
+      const r = { id: m.id, name: m.name, state: SILENT, route: null, ident: null, faults: [], message: [how, why].filter(Boolean).join(". ") || null, trace };
       results.set(m.id, r);
       onResult(r);
     }
@@ -436,7 +459,7 @@ export class CarLink {
         route.kind === "obd"
           ? await this._readObd(car)
           : route.kind === "uds"
-            ? await this._readUds(car, route)
+            ? await this._readUds(car, m, route)
             : await this._withKwp(route, (kwp) => this._readKwp(car, m, kwp));
       run.deadBus = 0;
       faults.sort((a, b) => b.active - a.active);
@@ -457,7 +480,7 @@ export class CarLink {
       if (e instanceof Refused) {
         // UDS services refused outright: something is there, but it wants another language.
         if (route.kind === "uds" && e.code === 0x11) return silent(`${label}: other protocol`);
-        return problem([`Answers, but: ${e.message}`, m.hint].filter(Boolean).join(". "));
+        return problem([`Answers, but: ${e.message} (${hex2(e.code)})`, m.hint].filter(Boolean).join(". "));
       }
       if (e instanceof NoAnswer) run.deadBus = 0;
       return silent(`${label}: ${e instanceof NoAnswer ? lowerFirst(e.message) : e.message}`);
@@ -494,7 +517,7 @@ export class CarLink {
     return { ident: null, faults: [...faults.values()] };
   }
 
-  async _readUds(car, route) {
+  async _readUds(car, m, route) {
     const client = new UdsClient(this.elm, route.tx, route.rx);
     const faults = (await client.faults()).map((f) => {
       const status = [
@@ -504,7 +527,8 @@ export class CarLink {
         f.lamp && "warning light on",
       ].filter(Boolean);
       const raw = `${f.code.toString(16).toUpperCase().padStart(6, "0")} status ${hex2(f.status)}`;
-      return this.texts.fault(f.text, this.texts.describe(f.text, car), status.join(", ") || "logged", f.failingNow, raw, car);
+      const [code, text] = this.texts.describeUds(f.code, m.id, car);
+      return this.texts.fault(code, text, status.join(", ") || "logged", f.failingNow, raw, car);
     });
     const ident = [];
     for (const did of [0xf187, 0xf197, 0xf189]) {
@@ -518,9 +542,9 @@ export class CarLink {
     const ident = (await unless([Refused], "", () => kwp.identification())) || null;
     const faults = (await kwp.faults()).map((f) => {
       const [code, text] = this.texts.describeNumber(f.number, m.id, car);
-      const active = (f.status & 0x80) !== 0;
+      const [active, words] = kwpStatus(f.status, m.id, car);
       const raw = `${f.number.toString(16).toUpperCase().padStart(4, "0")} status ${hex2(f.status)}`;
-      return this.texts.fault(code, text, active ? "failing now" : "intermittent", active, raw, car);
+      return this.texts.fault(code, text, words, active, raw, car);
     });
     return { ident, faults };
   }

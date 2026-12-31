@@ -1,5 +1,8 @@
 import { knownNote } from "./cars.mjs";
 import { SIMOS_CODES } from "./golfCodes.mjs";
+import { golfNumber, isOwnNumber } from "./golfNumbers.mjs";
+import { obdCode } from "./obd.mjs";
+import { udsCode } from "./uds.mjs";
 
 /*
  * Fault code meanings: the bundled table (public/assets/car/dtc.txt), then
@@ -51,7 +54,43 @@ const OWN = {
   C1082: "Right headlight power output stage",
   B1775: "Door entry lights",
   P1373: "Valve lift control, bank 1",
+  U108E: "Steering wheel buttons: no communication",
+  U1400: "Function limited by low voltage",
+  P1719: "Function limited by the engine computer",
+  P1734: "Starter release from the selector lever",
+  P30DE: "Voltage drop in the alternator wiring too large",
+  B1062: "Front right bass speaker",
+  B10E7: "Adaptive cruise control",
+  B1144: "Turn signal switch",
+  B11CF: "Satellite radio tuner",
+  B121C: "Right low beam shutter motor",
+  C122C: "Blind spot warning lamp in the left mirror",
+  U11B8: "USB or media connection: no communication",
+  B1263: "Fuel flap lock circuit",
+  B1330: "Anti-theft alarm sensor",
+  B201A: "Software version check",
+  C110A: "Front camera view",
 };
+
+/** The same for codes that mean this on the Cayenne only. */
+const CAYENNE_CODES = {
+  P1083: "Air mass before the throttle, upper load range",
+  P1094: "Air mass before the throttle, implausible",
+};
+
+/** Whether a unit writes P0455 as 0455, as Porsche's own engine computer does, and not as a VW number. */
+export const writesPlainCodes = (moduleId, car) => car.id === "cayenne" && moduleId === "01";
+
+/**
+ * Whether a fault is there right now, by its KWP2000 status, and in words. VW units say so in the top bit.
+ * Porsche's engine computer follows ISO 14230 and uses the one below: on a real Cayenne that was set for
+ * exactly the codes that service 07 listed as pending.
+ */
+export function kwpStatus(status, moduleId, car) {
+  const plain = writesPlainCodes(moduleId, car);
+  const active = (status & (plain ? 0x40 : 0x80)) !== 0;
+  return [active, active ? "failing now" : plain ? "stored, not failing now" : "intermittent"];
+}
 
 /** The last byte of a UDS code: how it failed. */
 const FAILURE_TYPES = Object.fromEntries(
@@ -176,7 +215,7 @@ export class FaultText {
 
   /** [text, whether more than one source agrees] or null */
   _entry(base, car) {
-    const own = OWN[base] || (car.id === "golf" && SIMOS_CODES[base]);
+    const own = OWN[base] || (car.id === "golf" ? SIMOS_CODES : CAYENNE_CODES)[base];
     return this.table.get((car.id === "cayenne" ? "P" : "V") + base) || this.table.get(`G${base}`) || (own ? [own, true] : null);
   }
 
@@ -220,10 +259,38 @@ export class FaultText {
    * the brake numbers are only used for the brakes.
    */
   describeNumber(number, moduleId, car) {
-    const p = numberToPCode(number);
+    const p = writesPlainCodes(moduleId, car) ? obdCode(number) : numberToPCode(number);
     if (p) return [p, this.describe(p, car)];
     const own = moduleId === "03" ? BRAKES[number] : moduleId === "34" ? LEVEL[number] : null;
     return [String(number).padStart(5, "0"), own || SHARED[number] || "No description on file"];
+  }
+
+  /**
+   * Three-byte fault of a UDS unit, as [code, text]. Most units of the Golf send a number of their own there. One
+   * that is not on file stays a number: read as a code it would name a part that has nothing to do with it.
+   */
+  describeUds(number, moduleId, car) {
+    if (car.id !== "golf") return [udsCode(number), this.describe(udsCode(number), car)];
+    const own = golfNumber(moduleId, number);
+    if (!own && isOwnNumber(number)) return [`VW ${number}`, "This unit's own fault number, meaning not on file"];
+    const code = (own || udsCode(number)).replace(/^(.{5})00$/, "$1");
+    return [code, this.describe(code, car)];
+  }
+
+  /** A saved scan, worded as it would be today. The bytes the car sent are kept with every fault. */
+  reread(report, car) {
+    const fault = (f, m) => {
+      const plain = writesPlainCodes(m.id, car) && /^([0-9A-F]{4}) status ([0-9A-F]{2})/.exec(f.raw);
+      if (plain) {
+        const [active, words] = kwpStatus(parseInt(plain[2], 16), m.id, car);
+        return this.fault(...this.describeNumber(parseInt(plain[1], 16), m.id, car), words, active, f.raw, car);
+      }
+      const sent = /^([0-9A-F]{6}) status/.exec(f.raw);
+      if (!sent) return f;
+      const [code, text] = this.describeUds(parseInt(sent[1], 16), m.id, car);
+      return this.fault(code, text, f.status, f.active, f.raw, car);
+    };
+    return { ...report, modules: report.modules.map((m) => ({ ...m, faults: m.faults.map((f) => fault(f, m)) })) };
   }
 
   /** A fault as the screens and reports want it. */

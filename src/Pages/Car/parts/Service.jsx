@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { hex } from "../core/bytes.mjs";
 import { batteryText, nextBattery } from "../core/services.mjs";
 import { Button, Confirm, Fact, Facts, Notice, Panel, Row, Steps, Working, useGarage, useGarageState } from "./bits";
 
@@ -94,6 +95,7 @@ export const Battery = ({ ready }) => {
           <Facts>
             <Fact label={next ? "Maker and serial" : "Record"} value={batteryText(battery)} />
             {next && <Fact label="With a new battery" value={batteryText(next)} />}
+            {next && <Fact label="Whole record" value={hex(battery, " ")} />}
           </Facts>
         </Panel>
       )}

@@ -310,7 +310,9 @@ test("a new battery gets the next serial number", async () => {
   assert.equal(batteryText(next), "VA0 1234567891");
   assert.deepEqual(changedBytes(record, next), [[record.length - 1, 0x30, 0x31]]);
   assert.equal(batteryText(nextBattery(toAscii("..JCB9999999999"))), "JCB 0000000000");
-  for (const odd of ["", "1234567890", "VAR123456789", "VAR12345678X0"]) assert.equal(nextBattery(toAscii(odd)), null, odd);
+  assert.equal(batteryText(nextBattery(toAscii("..VA0310314E04G"))), "VA0 310314E05G");
+  assert.equal(batteryText(nextBattery(toAscii("..VA0310314E09G"))), "VA0 310314E00G");
+  for (const odd of ["", "1234567890", "VAR123456789", "VAR12345678.0", "VAROABCDEFG12"]) assert.equal(nextBattery(toAscii(odd)), null, odd);
 });
 
 test("a known switch shows only where it fits", () => {

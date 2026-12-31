@@ -2,7 +2,7 @@ import { useState } from "react";
 import { CARS } from "../core/cars.mjs";
 import { answered, codes, faultCount } from "../core/report.mjs";
 import { hasBluetooth, pickAdapter } from "../link/ble.mjs";
-import { Bus, Button, LinkPanel, Node, Notice, Panel, Progress, Row, nodeOf, scanLine, useGarage, useGarageState, useRunning } from "./bits";
+import { Bus, Button, CopyButton, LinkPanel, Node, Notice, Panel, Progress, Row, logText, nodeOf, scanLine, useGarage, useGarageState, useRunning } from "./bits";
 import { CarShape, Dial } from "./cluster";
 
 /* Which car, the connection, and what is worth doing next. */
@@ -38,8 +38,9 @@ const Link = () => {
   // The browser only opens its list of devices straight from a tap.
   const choose = async (all) => {
     setProblem(null);
+    setUnlisted(false);
     try {
-      const device = await pickAdapter(all);
+      const device = await pickAdapter(all, garage.log);
       if (device) garage.connect(device);
       else setUnlisted(true);
     } catch (e) {
@@ -74,12 +75,18 @@ const Link = () => {
       {conn.state === "failed" ? (
         <Notice>{conn.message}</Notice>
       ) : (
-        <p className="tb-muted">Plug the Veepeak in and turn the ignition on. Close Car Scanner first: the adapter talks to one app at a time.</p>
+        <p className="tb-muted">Plug the Veepeak in and turn the ignition on. Close every other car app first, on every phone: the adapter talks to one at a time.</p>
       )}
       {!possible && (
         <Notice>This browser can't talk to Bluetooth adapters. Open this page in Chrome on Android, Windows or a Mac. The simulator works here too.</Notice>
       )}
       {problem && <Notice>{problem}</Notice>}
+      {unlisted && (
+        <Notice>
+          Was the adapter missing from the list? Another app or phone may still hold it: close that app, or unplug the adapter for ten seconds. This
+          browser also needs the phone's permission for nearby devices, and on older phones location has to be on.
+        </Notice>
+      )}
       <Row>
         <Button kind="main" disabled={!possible} onClick={() => (known ? garage.reconnect() : choose(false))}>
           {known ? "Connect" : "Find adapter"}
@@ -91,11 +98,12 @@ const Link = () => {
           Use another adapter than {known}
         </Button>
       )}
-      {possible && unlisted && (
+      {possible && (
         <Button kind="text" onClick={() => choose(true)}>
           Not in the list? Show every Bluetooth device
         </Button>
       )}
+      {(conn.state === "failed" || problem || unlisted) && <CopyButton kind="text" label="Copy what went wrong" text={() => logText(garage)} />}
     </div>
   );
 };

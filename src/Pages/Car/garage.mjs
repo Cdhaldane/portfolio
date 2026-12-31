@@ -8,6 +8,7 @@ import { mayChange, mayWrite } from "./core/guard.mjs";
 import { SessionLog } from "./core/log.mjs";
 import { PID_BY_KEY } from "./core/obd.mjs";
 import { watchText } from "./core/report.mjs";
+import { FOUND_NAMES } from "./core/golfNumbers.mjs";
 import { BATTERY, CODING, INSPECTION, LOGINS, OUTPUT_UNITS, ROUTINES, SERVICE_COUNTERS, nextBattery } from "./core/services.mjs";
 import { Store } from "./core/store.mjs";
 import { checkCancelled, sleep, time } from "./core/time.mjs";
@@ -166,7 +167,10 @@ export class Garage {
   _getTexts() {
     if (this.texts.loaded) return Promise.resolve();
     this._textsLoading ??= this._loadTexts()
-      .then((text) => this.texts.load(text))
+      .then((text) => {
+        this.texts.load(text);
+        this._set({ history: this._scansOf(this.state.car) });
+      })
       .catch((e) => this.log.note(`fault texts: ${e.message}`))
       .finally(() => {
         this._textsLoading = null;
@@ -218,7 +222,7 @@ export class Garage {
   }
 
   _scansOf(car) {
-    return this.simulated ? this._simScans.filter((r) => r.carId === car.id) : this.store.scans(car.id);
+    return this.simulated ? this._simScans.filter((r) => r.carId === car.id) : this.store.scans(car.id).map((r) => this.texts.reread(r, car));
   }
 
   // --- Connection ---------------------------------------------------------------------------
@@ -396,15 +400,23 @@ export class Garage {
   // --- Scanning -----------------------------------------------------------------------------
 
   allModules() {
-    return [...this.state.car.modules, ...this.state.extra];
+    const { car, extra } = this.state;
+    const named = (m) => (car.id === "golf" && FOUND_NAMES[m.id] ? { ...m, name: FOUND_NAMES[m.id] } : m);
+    return [...car.modules, ...extra.map(named)];
   }
 
-  _report(link, label, modules, voltage) {
+  _report(link, label, modules, voltage, lead = false) {
     const { car } = this.state;
-    return { carId: car.id, carName: car.name, at: Date.now(), voltage, simulated: link.simulated, label, modules };
+    return { carId: car.id, carName: car.name, at: Date.now(), voltage, simulated: link.simulated, label, modules, ...(lead && { lead }) };
   }
 
-  startScan(modules = this.allModules(), { label = "", thorough = true } = {}) {
+  /** The units on the far pin, through a lead that takes it to the pin the adapter listens on. */
+  scanLead() {
+    const { modules, farPin } = this.state.car;
+    return this.startScan(modules.filter((m) => !farPin.near.includes(m.id)), { label: "with the pin 3 lead", lead: true });
+  }
+
+  startScan(modules = this.allModules(), { label = "", thorough = true, lead = false } = {}) {
     const { car } = this.state;
     return this._run(
       {
@@ -417,10 +429,11 @@ export class Garage {
         await Promise.race([this._getTexts(), sleep(5000, link.signal)]);
         const results = await link.scan(car, modules, {
           thorough,
+          lead,
           onResult: (r) => this._patch("scan", { results: [...this.state.scan.results, r] }),
           onStep: (step) => this._patch("scan", { step }),
         });
-        const report = this._report(link, label, results, await link.voltage());
+        const report = this._report(link, label, results, await link.voltage(), lead);
         this._keep(report);
         this._patch("scan", { results, report });
       },
@@ -448,9 +461,10 @@ export class Garage {
     this.closeReport();
   }
 
-  /** The full scan before this one, to compare with. */
+  /** The full scan before this one, to compare with. One with a label covered only some modules. */
   before(report) {
-    return this.state.history.find((r) => r.at < report.at && r.modules.length > 1) || null;
+    const older = this.state.history.filter((r) => r.at < report.at && r.modules.length > 1);
+    return older.find((r) => !r.label) || older[0] || null;
   }
 
   /**

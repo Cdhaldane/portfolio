@@ -1,8 +1,8 @@
 import { useMemo, useState } from "react";
 import { FAULTS, OK, PROBLEM, SILENT } from "../core/carLink.mjs";
-import { answered, codes, diffScans, faultCount, reportText, stamp } from "../core/report.mjs";
+import { answered, codes, diffScans, faultCount, reportText, stamp, wiringNote } from "../core/report.mjs";
 import { faulty } from "../garage.mjs";
-import { Bus, Button, ConfirmClear, LinkPanel, Node, Notice, Opener, Panel, Progress, Row, nodeOf, scanLine, shareText, useGarage, useGarageState, useRunning } from "./bits";
+import { Bus, Button, ConfirmClear, CopyButton, LinkPanel, Node, Notice, Opener, Panel, Progress, Row, nodeOf, scanLine, shareText, useGarage, useGarageState, useRunning } from "./bits";
 
 /* Reading the fault codes of the whole car, and the reports that came of it. */
 
@@ -78,6 +78,7 @@ const Report = ({ report: r, onClear, mayClear }) => {
   const latest = history[0]?.at === r.at;
   const withCodes = faulty(r.modules);
   const n = answered(r);
+  const wiring = wiringNote(r);
   return (
     <>
       <header className="tb-title">
@@ -90,6 +91,7 @@ const Report = ({ report: r, onClear, mayClear }) => {
       <Bus units={r.modules.map((m) => ({ id: m.id, state: nodeOf(m) }))} label={`${n} of ${r.modules.length} modules answered`} />
       {r.simulated && <Notice>Simulated car. These codes are made up.</Notice>}
       {message && <Notice>{message}</Notice>}
+      {wiring && <Notice>{wiring}</Notice>}
       {diff && (diff.added.length > 0 || diff.gone.length > 0) && (
         <Panel>
           <h3>Since {stamp(previous.at)}</h3>
@@ -101,6 +103,7 @@ const Report = ({ report: r, onClear, mayClear }) => {
         <Button kind="main" onClick={() => shareText(`${car.id}-scan.txt`, reportText(r, previous))}>
           Share
         </Button>
+        <CopyButton text={() => reportText(r, previous)} />
         <Button onClick={() => garage.closeReport()}>Close</Button>
       </Row>
       <Row>
@@ -121,6 +124,7 @@ const Start = ({ connected, busy }) => {
   const garage = useGarage();
   const car = useGarageState("car");
   const { message } = useGarageState("scan");
+  const [sure, setSure] = useState(false);
   const old = car.id === "cayenne";
   return (
     <>
@@ -141,6 +145,17 @@ const Start = ({ connected, busy }) => {
         <Button disabled={busy} onClick={() => garage.startScan(undefined, { thorough: false })}>
           Quick scan, without the K-line
         </Button>
+      )}
+      {connected && car.farPin && (
+        <Panel>
+          <h3>Pin 3 lead</h3>
+          <p className="tb-muted">
+            For a lead that takes pin 3 of the car&apos;s plug to pin 7 of the adapter. Park, switch the engine off and leave the ignition on: through some leads the app can&apos;t see whether the car moves.
+          </p>
+          <Button disabled={busy} onClick={() => (sure ? garage.scanLead() : setSure(true))} onBlur={() => setSure(false)}>
+            {sure ? "It is parked, start" : "Scan with the pin 3 lead"}
+          </Button>
+        </Panel>
       )}
     </>
   );

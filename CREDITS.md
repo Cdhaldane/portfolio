@@ -89,8 +89,9 @@ Hand-maintained.
 - **[SimosTools](https://github.com/Switchleg1/SimosTools)** and
   **[MQBSimosLogVariables](https://github.com/bri3d/MQBSimosLogVariables)**: which
   identifiers the engine and gearbox computers answer to, their scales, and
-  which fault codes the engine computer can set. Only those facts are used, in
-  `golfSignals.mjs` and `golfCodes.mjs`; names and descriptions are our own.
+  which fault codes the engine computer can set and by which numbers it sends
+  them. Only those facts are used, in `golfSignals.mjs`, `golfCodes.mjs` and
+  `golfNumbers.mjs`; names and descriptions are our own.
 - **[kw1281test](https://github.com/gmenounos/kw1281test)**, MIT: the requests
   for output tests and basic settings of KWP2000 modules, in `kwp.mjs`. The code
   is our own.

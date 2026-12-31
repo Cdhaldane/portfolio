@@ -51,6 +51,7 @@ export function parseRoute(key) {
 /**
  * id          the two-digit VW address, or a name for units found by the search
  * onlyParked  opening a session can switch the unit's function off for a moment
+ * hint        said when the unit cannot be read, and whySilent when it does not answer at all
  */
 const unit = (id, name, routes, extra = {}) => ({ id, name, routes, onlyParked: false, hint: null, ...extra });
 
@@ -71,9 +72,9 @@ export const GOLF = {
     unit("09", "Central electronics", [uds(0x70e)]),
     unit("13", "Front radar (ACC, Front Assist)", [uds(0x757)]),
     unit("15", "Airbag", [uds(0x715)], { hint: "Shares the clock spring with the wheel buttons" }),
-    unit("16", "Steering column (J527)", [uds(0x70c)], { hint: "Wheel buttons and clock spring. Main suspect when those cut out" }),
+    unit("16", "Steering column (J527)", [uds(0x70c)], { hint: "The stalks. The wheel buttons only pass through it and answer to the gateway" }),
     unit("17", "Instrument cluster", [uds(0x714)]),
-    unit("19", "Gateway (J533)", [uds(0x710)], { hint: "Records which units dropped off the bus" }),
+    unit("19", "Gateway (J533)", [uds(0x710)], { hint: "Hears the wheel buttons, and records what dropped off the bus" }),
     unit("22", "All-wheel drive (Haldex)", [uds(0x70f)]),
     unit("42", "Driver door", [uds(0x74a)]),
     unit("44", "Power steering", [uds(0x712)]),
@@ -85,7 +86,9 @@ export const GOLF = {
   sets: GOLF_SETS,
   // What a code tends to mean on this car, by how it starts.
   known: [
-    ["U0212", "Somebody lost contact with the steering column module (J527). It handles the wheel buttons."],
+    ["U108E", "The gateway stopped hearing the wheel buttons. Their wire runs through the steering column and the clock spring. On another Mk7 with these codes the clock spring was broken."],
+    ["B11CF", "Normal without a satellite radio subscription."],
+    ["U0212", "Steering column messages went missing. Silent wheel buttons can cause this too, so look for U108E in the gateway."],
     ["U112E", "No description found. Probably follows from the same dropout as U0212."],
     ["B116F", "KESSY antenna in the driver handle."],
     ["B1170", "KESSY antenna in the passenger handle. Unplug the handle, clear, rescan: 'open' means the handle, still 'short to ground' means the door wiring."],
@@ -136,12 +139,14 @@ export const GOLF = {
 // --- 2009 Cayenne S (957) -------------------------------------------------------------------
 // Related to the Touareg 7L, whose ABS and level control speak KWP2000. Which way the Cayenne's units
 // answer is not documented anywhere I found, so each one gets every way this adapter has, cheapest
-// first. Owners report some units only on OBD pin 3, which no ELM327 connects.
+// first. On a real 957 the engine answered on CAN, the gearbox woke on the K-line at pin
+// 7, and nothing else said a word. That fits what owners report: the rest is on a second K-line at pin 3,
+// which no ELM327 connects.
+
+const PIN3 = "May be on OBD pin 3, which this kind of adapter does not connect";
 
 const cayenne = (address, name, more = [], extra = {}) =>
-  unit(hex2(address), name, [tp20(address), ...more, kline(address, false), kline(address, true)], extra);
-
-const PIN3 = "Owners report this unit on OBD pin 3, which this kind of adapter does not have";
+  unit(hex2(address), name, [tp20(address), ...more, kline(address, false), kline(address, true)], { whySilent: PIN3, ...extra });
 
 export const CAYENNE = {
   id: "cayenne",
@@ -159,20 +164,26 @@ export const CAYENNE = {
     cayenne(0x34, "Air suspension", [uds(0x755), kwpCan(0x755, 0x7bf)], { onlyParked: true }),
     cayenne(0x15, "Airbag", [uds(0x715)]),
     cayenne(0x16, "Steering wheel"),
-    cayenne(0x17, "Instrument cluster", [uds(0x714)], { hint: PIN3 }),
+    cayenne(0x17, "Instrument cluster", [uds(0x714)]),
     cayenne(0x19, "Gateway", [uds(0x710)]),
-    cayenne(0x22, "Transfer case", [], { hint: PIN3 }),
+    cayenne(0x22, "Transfer case"),
     cayenne(0x05, "Keyless access"),
     cayenne(0x08, "Climate control", [uds(0x746)]),
     cayenne(0x09, "Central electronics", [uds(0x70e)]),
     cayenne(0x36, "Driver seat"),
     cayenne(0x06, "Passenger seat"),
-    cayenne(0x46, "Central convenience", [], { hint: PIN3 }),
+    cayenne(0x46, "Central convenience"),
     cayenne(0x65, "Tyre pressure", [uds(0x70b)]),
     cayenne(0x69, "Trailer"),
     cayenne(0x6d, "Tailgate"),
     cayenne(0x76, "Park assist", [uds(0x70a)]),
   ],
+  /** What to do when a full scan reaches nothing but the units in `near`, and when a lead to pin 3 did not help. */
+  farPin: {
+    near: ["OBD", "01", "02"],
+    text: "The other modules may be on pin 3 of the plug, which this adapter does not connect. Two owners of 2008 and 2009 cars could read theirs after joining pins 3 and 7 in an OBD extension cable. Nobody has proven it with this kind of adapter yet. With a lead from pin 3 to pin 7, use 'Scan with the pin 3 lead'.",
+    lead: "Nothing answered through the pin 3 lead. Check that the ignition is on and that the lead has a metal pin in position 3. Otherwise pin 3 is not the way in on this car, or not with this adapter.",
+  },
   signals: [],
   sets: [
     { name: "Daily", keys: ["rpm", "ect", "vpwr", "stft1", "stft2", "speed"] },
@@ -186,6 +197,8 @@ export const CAYENNE = {
     ["P0441", "EVAP. Start with the gas cap seal."],
     ["P0455", "EVAP. Start with the gas cap seal."],
     ["P2181", "Often the thermostat. The thermostat test here checks it."],
+    ["P1083", "Look for an air leak after the air mass sensors first. Owners who only swapped the sensors got it back."],
+    ["P1094", "Look for an air leak after the air mass sensors first. Owners who only swapped the sensors got it back."],
   ],
   defaultGauges: ["rpm", "ect", "vpwr", "stft1", "stft2", "speed"],
   tasks: [

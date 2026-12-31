@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useId, useRef, useSyncExternalStore } from "react";
+import { createContext, useContext, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { FAULTS, OK, PROBLEM } from "../core/carLink.mjs";
 import { codes, stamp } from "../core/report.mjs";
@@ -280,6 +280,53 @@ export const ConfirmClear = ({ modules, onClose, onClear }) => {
 
 /** "3 Dec 2026, 14:20 · 15 of 17 modules answered · brakes" */
 export const scanLine = (r, answered) => [stamp(r.at), `${answered} of ${r.modules.length} modules answered`, r.label].filter(Boolean).join(" · ");
+
+/** Puts text on the clipboard. Returns whether that worked. */
+export async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    // Not allowed or not there, as in some app views: the old way needs a selected field.
+    const field = Object.assign(document.createElement("textarea"), { value: text, readOnly: true });
+    field.style.cssText = "position:fixed;top:0;opacity:0";
+    const before = document.activeElement;
+    document.body.append(field);
+    try {
+      field.focus({ preventScroll: true });
+      field.select();
+      return document.execCommand("copy");
+    } catch {
+      return false;
+    } finally {
+      field.remove();
+      before?.focus?.({ preventScroll: true });
+    }
+  }
+}
+
+/** Says on itself for two seconds how it went. @param text gets the text once it is needed */
+export const CopyButton = ({ text, label = "Copy", ...rest }) => {
+  const [said, setSaid] = useState(null);
+  useEffect(() => {
+    if (!said) return undefined;
+    const timer = setTimeout(() => setSaid(null), 2000);
+    return () => clearTimeout(timer);
+  }, [said]);
+  return (
+    <Button {...rest} onClick={async () => setSaid({ ok: await copyText(text()) })}>
+      <span aria-live="polite">{!said ? label : said.ok ? "Copied" : "Failed"}</span>
+    </Button>
+  );
+};
+
+/** The session log, under what it takes to make sense of it. */
+export const logText = ({ state: { conn, car }, log }) =>
+  [
+    `TwoBay web, ${car.name}, ${conn.state === "on" ? conn.adapter : "not connected"}${conn.simulated ? ", SIMULATED" : ""}`,
+    navigator.userAgent,
+    log.text(),
+  ].join("\n");
 
 /** Hands a text file to the phone's share menu, or downloads it where there is none. */
 export async function shareText(name, text) {

@@ -28,6 +28,12 @@ const PARAMETERS = [0x0f, 0x8a, 0xff, 0x32, 0xff];
 const MAX_POLLS = 12;
 const MAX_ROUNDS = 80;
 
+/**
+ * Whether this is a unit's "yes" to the setup, and not something the car sends anyway under the same id: a
+ * whole frame, with two ids marked as valid, for the application asked for.
+ */
+export const isSetupAnswer = (d) => d.length === 7 && d[1] === 0xd0 && d[3] >> 3 === 0 && d[5] >> 3 === 0 && d[6] === 0x01;
+
 const isPending = (m) => m.length >= 3 && m[0] === 0x7f && m[2] === 0x78;
 const needsReaction = (first) => first >> 4 <= 1 || first === TEST || first === CLOSE;
 
@@ -63,7 +69,7 @@ export class Tp20Channel {
       const answers = (await this.elm.rawFrame(SETUP_ID, setup, { single: true }))
         .filter((f) => f.id === answerId && f.data.length >= 6)
         .map((f) => f.data);
-      ok = answers.find((d) => d[1] === 0xd0) || null;
+      ok = answers.find(isSetupAnswer) || null;
       const refused = answers.find((d) => d[1] >= 0xd6 && d[1] <= 0xd8);
       if (!ok && refused) throw new IoError(`Refused the channel (${hex2(refused[1])})`);
     }

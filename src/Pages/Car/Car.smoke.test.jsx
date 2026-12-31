@@ -86,7 +86,13 @@ test("asks the browser for the adapter straight from the tap", async () => {
   fireEvent.click(button("Find adapter"));
   expect(requestDevice).toHaveBeenCalledTimes(1);
   expect(requestDevice.mock.calls[0][0].filters).toContainEqual({ namePrefix: "VEEPEAK" });
-  fireEvent.click(await screen.findByRole("button", { name: /Show every Bluetooth device/ }));
+  expect(await screen.findByText(/missing from the list/)).toBeInTheDocument();
+  const copied = [];
+  navigator.clipboard = { writeText: async (text) => copied.push(text) };
+  fireEvent.click(button("Copy what went wrong"));
+  await soon(() => expect(button("Copied")).toBeInTheDocument());
+  expect(copied[0]).toMatch(/NotFoundError: User cancelled/);
+  fireEvent.click(button(/Show every Bluetooth device/));
   expect(requestDevice.mock.calls[1][0].acceptAllDevices).toBe(true);
   await soon(() => expect(button("Find adapter")).toBeEnabled());
 });
@@ -101,6 +107,24 @@ test("Golf: scan, read a fault, clear it after asking", async () => {
   expect(screen.getByText("Simulated car. These codes are made up.")).toBeInTheDocument();
   expect(screen.getByText("HVAC air mix door right: actuator stuck")).toBeInTheDocument();
   expect(screen.getByRole("img", { name: "17 of 17 modules answered" })).toBeInTheDocument();
+
+  // The whole report as text, also where the clipboard is refused.
+  const copied = [];
+  navigator.clipboard = { writeText: async (text) => copied.push(text) };
+  fireEvent.click(button("Copy"));
+  await soon(() => expect(button("Copied")).toBeInTheDocument());
+  expect(copied[0]).toMatch(/17 of 17 modules answered, 5 codes/);
+  await soon(() => expect(button("Copy")).toBeInTheDocument());
+  delete navigator.clipboard;
+  document.execCommand = () => {
+    const field = screen.getByDisplayValue(/modules answered/);
+    expect(field).toHaveFocus();
+    return copied.push(field.value) > 0;
+  };
+  fireEvent.click(button("Copy"));
+  await soon(() => expect(button("Copied")).toBeInTheDocument());
+  expect(copied[1]).toBe(copied[0]);
+  delete document.execCommand;
 
   // One module, and only after a second yes.
   const climate = entry(/Climate control/);
@@ -122,6 +146,21 @@ test("Golf: scan, read a fault, clear it after asking", async () => {
 });
 
 /* eslint-disable testing-library/no-container, testing-library/no-node-access -- drawings are hidden from the roles the other tests go by */
+test("Cayenne: the pin 3 lead gets its own scan, after a second yes", async () => {
+  open();
+  fireEvent.click(button(/Cayenne S/));
+  await connect();
+  tab("Scan");
+  fireEvent.click(button("Scan with the pin 3 lead"));
+  expect(title()).toBe("Scan Cayenne S");
+  fireEvent.click(button("It is parked, start"));
+  expect(title()).toBe("Scanning Cayenne S");
+  await soon(() => expect(screen.getByRole("img", { name: /of 17 modules answered/ })).toBeInTheDocument());
+  expect(screen.getByText(/with the pin 3 lead/)).toBeInTheDocument();
+  // The engine and gearbox are on the other pin.
+  expect(screen.queryByText("Engine")).toBeNull();
+});
+
 test("the page wears the chosen car's cluster, and the needle sweeps once when the car answers", async () => {
   const { container } = open();
   const page = container.querySelector(".tb");

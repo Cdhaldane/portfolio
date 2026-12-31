@@ -72,6 +72,9 @@ export function klinePayload(m) {
   return m.slice(at, at + length);
 }
 
+/** Who sent an ISO 14230 message, or null when its header does not say. */
+export const klineSource = (m) => (m.length >= 3 && (m[0] & 0xc0) !== 0 ? m[2] : null);
+
 export class Elm327 {
   constructor(transport, log) {
     this.transport = transport;
@@ -98,6 +101,8 @@ export class Elm327 {
     this._needsReset = false;
     /** Last value sent per setting, so an unchanged one costs no round trip. */
     this._settings = new Map();
+    /** Where units on the K-line turned out to listen, by the address that wakes them. */
+    this.klineTargets = new Map();
     /** Where requests typed into the terminal go. */
     this._terminalId = 0x7e0;
   }
@@ -550,7 +555,6 @@ export class Elm327 {
     await this.at("KW0"); // tell us the key bytes instead of refusing unfamiliar ones
     await this.at(`IIA${hex2(oddParity(address))}`);
     await this.klineHeader(address);
-    await this.at("STFF");
     for (const baud of fast ? ["10"] : ["10", "96"]) {
       await this.at(`IB${baud}`);
       const lines = await this.command(fast ? "ATFI" : "ATSI", 9000);
@@ -562,13 +566,31 @@ export class Elm327 {
     throw new NoAnswer("No answer on the K-line");
   }
 
+  /**
+   * Asks at an address that may be the wrong one, without waiting long. Returns the address that answered, or
+   * null. That is not always the one just asked: a slow unit's answer can arrive while the next one is tried.
+   */
+  async klineTry(target, payload) {
+    this._need(Mode.KLINE);
+    await this._set("ST", "ST32");
+    await this._set("SH", `SH81${hex2(target)}F1`);
+    const hit = (await this._klineAsk(payload)).find(({ data }) => data[0] === payload[0] + 0x40 || data[0] === 0x7f);
+    return hit ? hit.source ?? target : null;
+  }
+
   /** The adapter adds the length to the first byte. */
   async klineHeader(target) {
+    await this._set("ST", "STFF");
     await this._set("SH", `SH81${hex2(target)}F1`);
     await this.at(`WM81${hex2(target)}F13E`); // what the adapter sends by itself to keep the line awake
   }
 
   async kline(payload, permit = null) {
+    return (await this._klineAsk(payload, permit)).map((m) => m.data);
+  }
+
+  /** The answers, each with the address it came from. */
+  async _klineAsk(payload, permit = null) {
     check(payload, permit);
     this._need(Mode.KLINE);
     const lines = await this.command(hex(payload), 8000);
@@ -576,8 +598,8 @@ export class Elm327 {
     return lines
       .map(hexToBytes)
       .filter(Boolean)
-      .map(klinePayload)
-      .filter((m) => m && m.length);
+      .map((m) => ({ source: klineSource(m), data: klinePayload(m) }))
+      .filter(({ data }) => data && data.length);
   }
 
   async klineClose() {

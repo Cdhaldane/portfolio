@@ -3,7 +3,7 @@ import { hex, hex3 } from "../core/bytes.mjs";
 import { broadcastSpeeds } from "../core/verdicts.mjs";
 import Explore from "./Explore";
 import Lookup from "./Lookup";
-import { Button, Panel, Progress, Row, shareText, useGarage, useGarageState, useRunning } from "./bits";
+import { Button, CopyButton, Panel, Progress, Row, logText, shareText, useGarage, useGarageState, useRunning } from "./bits";
 
 /* For when something doesn't answer: searching, listening, typing requests, and the log of it all. */
 
@@ -59,20 +59,17 @@ const Log = () => {
   const { log } = garage;
   useSyncExternalStore(log.subscribe, () => log.version);
   const tail = log.tail(8);
-  const share = () => {
-    const { conn, car } = garage.state;
-    const head = `TwoBay web, ${car.name}, ${conn.state === "on" ? conn.adapter : "not connected"}${conn.simulated ? ", SIMULATED" : ""}\n`;
-    shareText("twobay-session.txt", head + log.text());
-  };
+  const whole = () => logText(garage);
   return (
     <Panel>
       <h2>Session log</h2>
       <p className="tb-muted">Everything the page and the adapter said to each other. If something doesn't work, share this: it shows why.</p>
       {tail.length > 0 && <pre className="tb-log">{tail.join("\n")}</pre>}
       <Row>
-        <Button kind="main" disabled={!tail.length} onClick={share}>
+        <Button kind="main" disabled={!tail.length} onClick={() => shareText("twobay-session.txt", whole())}>
           Share log
         </Button>
+        <CopyButton disabled={!tail.length} text={whole} />
         <Button disabled={!tail.length} onClick={() => log.clear()}>
           Empty it
         </Button>

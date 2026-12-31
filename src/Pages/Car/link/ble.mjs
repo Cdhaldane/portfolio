@@ -33,8 +33,9 @@ export const hasBluetooth = () => typeof navigator !== "undefined" && Boolean(na
  * without choosing.
  *
  * @param all list everything nearby, for an adapter with an unusual name
+ * @param log gets what the browser really said: the sentences shown for it are guesses at the cause
  */
-export async function pickAdapter(all = false) {
+export async function pickAdapter(all = false, log = null) {
   if (!hasBluetooth()) throw new IoError("This browser cannot use Bluetooth. Open the page in Chrome on Android, Windows or a Mac.");
   try {
     return await navigator.bluetooth.requestDevice(
@@ -46,6 +47,7 @@ export async function pickAdapter(all = false) {
           },
     );
   } catch (e) {
+    log?.note(`device list${all ? ", everything" : ""}: ${e.name}: ${e.message}`);
     // Closing the list and having no Bluetooth at all come as the same error, told apart only by its text.
     if (/globally disabled|blocked|policy/i.test(e.message)) throw new IoError("Bluetooth is switched off for websites in this browser. On a company phone that is the company's setting.");
     if (/adapter not available|not supported|turned off/i.test(e.message)) throw new IoError("Turn Bluetooth on first.");

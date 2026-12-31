@@ -9,8 +9,17 @@ import { checkCancelled } from "./time.mjs";
  * has `request(payload, permit)` and `close()`.
  */
 
-/** Units that wake at one address but listen on another (seen on MK60 ABS and EDC16 engines). */
-const targets = (address) => ({ 0x03: [0x03, 0x28], 0x01: [0x01, 0x10] })[address] || [address];
+/**
+ * Units wake at their VW address, but may listen on their physical one from SAE J2178, which has a block of
+ * eight for each kind of unit. 10 for EDC16 engines and 28 for MK60 brakes are known from other tools. The
+ * other blocks follow the same standard and have not been seen on a car yet.
+ */
+const BLOCKS = { 0x01: 0x10, 0x02: 0x18, 0x03: 0x28, 0x08: 0x98, 0x09: 0x40, 0x15: 0x58, 0x16: 0x30, 0x17: 0x60, 0x34: 0x38 };
+
+export function klineTargets(address) {
+  const block = BLOCKS[address];
+  return block === undefined ? [address] : [address, ...Array.from({ length: 8 }, (_, i) => block + i)];
+}
 
 /** KWP2000 on the K-line at pin 7. */
 export class KlineLink {
@@ -25,13 +34,20 @@ export class KlineLink {
       await elm.klineClose();
       throw new SpeaksKwp1281();
     }
-    for (const target of targets(address)) {
-      await elm.klineHeader(target);
-      const answers = await elm.kline(bytesOf(0x10, 0x89));
-      if (answers.some((m) => m[0] === 0x50 || m[0] === 0x7f)) return new KlineLink(elm);
+    // It goes back to sleep after five seconds without a request it understands, so this has to be quick.
+    const known = elm.klineTargets.get(address);
+    const targets = known === undefined ? klineTargets(address) : [known];
+    for (const target of targets) {
+      const at = await elm.klineTry(target, bytesOf(0x10, 0x89));
+      if (at === null) continue;
+      elm.klineTargets.set(address, at);
+      await elm.klineHeader(at);
+      return new KlineLink(elm);
     }
+    elm.klineTargets.delete(address);
     await elm.klineClose();
-    throw new NoAnswer(`Woke up on the K-line (key bytes ${key ? key.map(hex2).join(" ") : "unknown"}) but did not answer`);
+    const where = targets.length > 1 ? `none of the ${targets.length} addresses tried` : `address ${hex2(targets[0])}`;
+    throw new NoAnswer(`Woke up on the K-line (key bytes ${key ? key.map(hex2).join(" ") : "unknown"}) but did not answer on ${where}`);
   }
 
   async request(payload, permit = null) {
@@ -152,8 +168,18 @@ export class KwpClient {
       .trim();
   }
 
+  /** VW units want the first form. ISO 14230 has others, for units that refuse it. */
   async faults() {
-    return parseKwpFaults(await this._ask([0x18, 0x02, 0xff, 0x00]));
+    let refusal = null;
+    for (const [status, group] of [[0x02, 0xff], [0x00, 0xff], [0x02, 0x00], [0x00, 0x00]]) {
+      try {
+        return parseKwpFaults(await this._ask([0x18, status, group, 0x00]));
+      } catch (e) {
+        if (!(e instanceof Refused) || ![0x12, 0x31].includes(e.code)) throw e;
+        refusal = refusal || e;
+      }
+    }
+    throw refusal;
   }
 
   async clear() {

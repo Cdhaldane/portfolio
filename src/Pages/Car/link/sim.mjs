@@ -25,7 +25,7 @@ const codeList = (sid, list) => concat(bytesOf(sid, list.length), ...list.map((c
 
 // Names and part numbers are made up in the style of the real ones. A fault is code and status.
 const GOLF_UNITS = {
-  0x7e0: ["2.0l R4 TFSI", "5G0906259", 0xc2120008, 0x30180008],
+  0x7e0: ["2.0l R4 TFSI", "5G0906259", 0x004d8e28, 0x00538d08],
   0x7e1: ["GSG DSG AG6", "02E300011"],
   0x713: ["ESC", "5Q0614517"],
   0x746: ["AirCondFrontUDS", "5G0907044", 0x908d712f],
@@ -101,6 +101,9 @@ const TP_UNITS = {
   0x16: ["7L5953549 STEERING SIMULATED", []],
 };
 
+/** Key bytes, and the address they listen on once awake. */
+const KLINE_UNITS = { 0x08: [[0xef, 0x8f], 0x9a], 0x36: [[0x01, 0x8a], 0x36] };
+
 const PIDS = [0x04, 0x05, 0x06, 0x07, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0x10, 0x11, 0x23, 0x2e, 0x33, 0x34, 0x3c, 0x42, 0x44, 0x46, 0x49];
 
 export class SimTransport {
@@ -109,16 +112,18 @@ export class SimTransport {
    * @param restartAt  the adapter restarts once at this time, as on a voltage dip
    * @param fixedSpeed fixed road speed; null lets the Golf drive around
    * @param logins     units that want a login, on top of those that always do
+   * @param slowToWake the first answer on the K-line comes so late that the next request gets it
    * @param stubborn   units say yes to a write and keep their old data
+   * @param noCan      a lead between plug and adapter leaves the CAN pins out
    */
-  constructor(car, { latencyMs = 12, dropFrom = 40_000, dropTo = 75_000, lacks = [], restartAt = null, fixedSpeed = null, oneByOne = false, stubborn = false, logins = {} } = {}) {
+  constructor(car, { latencyMs = 12, dropFrom = 40_000, dropTo = 75_000, lacks = [], restartAt = null, fixedSpeed = null, oneByOne = false, stubborn = false, logins = {}, slowToWake = false, noCan = false } = {}) {
     this.label = "Simulator";
     this.simulated = true;
     this.incoming = new Inbox();
     /** Every request that reached the pretend bus, for the tests. */
     this.busRequests = [];
 
-    Object.assign(this, { car, latencyMs, dropFrom, dropTo, lacks, restartAt, fixedSpeed, oneByOne, stubborn, logins: { ...LOGINS, ...logins } });
+    Object.assign(this, { car, latencyMs, dropFrom, dropTo, lacks, restartAt, fixedSpeed, oneByOne, stubborn, noCan, logins: { ...LOGINS, ...logins } });
     /** "off" or "on" once a job wants the engine that way; null leaves it running. */
     this.engine = null;
     /** What was written, and how each unit is being talked to. */
@@ -131,6 +136,8 @@ export class SimTransport {
     this.input = "";
     this.last = "";
     this.klineTarget = 0;
+    this.slowToWake = slowToWake;
+    this.late = null;
     this.restartDone = false;
     this.initAddress = 0x33;
     this.keyBytes = null;
@@ -234,6 +241,7 @@ export class SimTransport {
     const data = hexToBytes(single ? line.slice(0, -1) : line);
     if (!data) return ["?"];
     if (this.protocol === "4" || this.protocol === "5") return this._kline(data);
+    if (this.noCan) return ["CAN ERROR"];
     // Without formatting the bytes are the frame itself. To a UDS unit "01 04" then is service 04.
     let frames;
     if (this.formatting && data.length > 7) return ["?"];
@@ -445,7 +453,7 @@ export class SimTransport {
       if (d[1] === 0x06) return concat(bytesOf(0x59), d.slice(1, 5), bytesOf(0x2f, 0x01, 0x02, 0x03));
       if (d[1] !== 0x02) return negative(d, 0x12);
       const list = this.cleared.has(tx) ? [] : unit.slice(2);
-      if (tx === 0x710 && this._dropped) list.push(0xc2120029);
+      if (tx === 0x710 && this._dropped) list.push(0x03023129);
       return concat(bytesOf(0x59, 0x02, 0xff), ...list.map((f) => bytesOf(f >>> 24, f >>> 16, f >>> 8, f)));
     }
     if (d[0] === 0x22) {
@@ -654,12 +662,17 @@ export class SimTransport {
   // --- K-line -------------------------------------------------------------------------------
 
   _initKline() {
-    this.keyBytes = this.car === "golf" ? null : { 0x08: [0xef, 0x8f], 0x36: [0x01, 0x8a] }[this.initAddress] || null;
+    const [keyBytes, listensAt] = (this.car === "cayenne" && KLINE_UNITS[this.initAddress]) || [null, null];
+    this.keyBytes = keyBytes;
+    this.listensAt = listensAt;
     return [this.keyBytes ? "BUS INIT: ...OK" : "BUS INIT: ...ERROR"];
   }
 
   _kline(d) {
-    if (!this.keyBytes || this.klineTarget !== this.initAddress) return ["NO DATA"];
+    const late = this.late;
+    this.late = null;
+    if (late) return late;
+    if (!this.keyBytes || this.klineTarget !== this.listensAt) return ["NO DATA"];
     const reply =
       d[0] === 0x10
         ? bytesOf(0x50, 0x89)
@@ -668,7 +681,11 @@ export class SimTransport {
           : d[0] === 0x18
             ? bytesOf(0x58, 1, 0x05, 0x13, 0x25)
             : negative(d, 0x11);
-    const m = concat(bytesOf(0x80 | reply.length, 0xf1, this.initAddress), reply);
-    return [hex(concat(m, bytesOf(m.reduce((a, b) => a + b, 0))))];
+    const m = concat(bytesOf(0x80 | reply.length, 0xf1, this.listensAt), reply);
+    const lines = [hex(concat(m, bytesOf(m.reduce((a, b) => a + b, 0))))];
+    if (!this.slowToWake) return lines;
+    this.slowToWake = false;
+    this.late = lines;
+    return ["NO DATA"];
   }
 }

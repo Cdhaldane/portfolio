@@ -10,6 +10,8 @@ export class SessionLog {
   constructor(limit = 6000) {
     this.limit = limit;
     this.lines = [];
+    /** Lines ever written, also those trimmed or emptied since. */
+    this.count = 0;
     this.version = 0;
     this.listeners = new Set();
     this.subscribe = this.subscribe.bind(this);
@@ -27,6 +29,7 @@ export class SessionLog {
 
   _add(line) {
     this.lines.push(`${clock()} ${line}`);
+    this.count++;
     // Trimmed in batches: shifting a long array for every line adds up over a drive.
     if (this.lines.length > this.limit * 1.1) this.lines.splice(0, this.lines.length - this.limit);
     this._changed();
@@ -48,6 +51,11 @@ export class SessionLog {
     return this.lines.slice(-n);
   }
 
+  /** What was written since `count` had this value. */
+  since(count) {
+    return this.count > count ? this.tail(this.count - count) : [];
+  }
+
   text() {
     return this.lines.join("\n");
   }
@@ -56,4 +64,28 @@ export class SessionLog {
     this.lines = [];
     this._changed();
   }
+}
+
+/** Answers that say nobody is there. */
+const NOTHING = /^(OK|\?|NO DATA|STOPPED|\(.*\)|(BUS INIT:?)?[ .]*ERROR)$/;
+
+/** From a stretch of log, the exchanges in which something came back, each with the address it went to. */
+export function exchanges(lines) {
+  const out = [];
+  let address = null;
+  let sent = null;
+  for (const line of lines) {
+    const [, kind, text] = /^\S+ ([<>#]) (.*)$/.exec(line) || [];
+    if (kind === ">") {
+      sent = { line, asks: !text.startsWith("AT") || /^AT(SI|FI|KW)$/.test(text) };
+      if (text.startsWith("ATSH")) address = line;
+    } else if (kind === "<" && sent) {
+      if (sent.asks && !NOTHING.test(text)) {
+        out.push(...[address, sent.line, line].filter(Boolean));
+        address = null;
+      }
+      sent = null;
+    }
+  }
+  return out;
 }
