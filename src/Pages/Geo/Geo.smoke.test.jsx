@@ -150,6 +150,9 @@ test("the daily: a miss gets a hint, the answer lifts, and ten rounds make a res
   fireEvent.click(screen.getByRole("button", { name: "Next" }));
   expect(await screen.findByLabelText(titleOf(questions[1]))).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Show me" }));
+  expect(await screen.findByText("Give up on this one?")).toBeInTheDocument();
+  expect(saved().daily[today].marks).toEqual([2]); // only asked so far
+  fireEvent.click(screen.getByRole("button", { name: "Show it" }));
   expect(await screen.findByText(`It was ${COUNTRY_BY_ID.get(questions[1].id).name}.`)).toBeInTheDocument();
   expect(lastCall("setMarks")[1]).toEqual([{ key: questions[1].id, state: "reveal" }]);
   expect(saved().daily[today].marks).toEqual([2, 0]);
@@ -179,6 +182,42 @@ test("the daily: a miss gets a hint, the answer lifts, and ten rounds make a res
   fireEvent.click(screen.getByRole("button", { name: "Menu" }));
   expect(await screen.findByRole("button", { name: /See today's result/ })).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: /Play today's ten/ })).toBeNull();
+});
+
+test("Show me asks first, and there are three ways to say no", async () => {
+  await open();
+  fireEvent.click(screen.getByRole("button", { name: /Play today's ten/ }));
+  const first = questions[0];
+  expect(await screen.findByLabelText(titleOf(first))).toBeInTheDocument();
+  const [wrong, other] = IDS.filter((id) => id !== first.id);
+  const hint = `That's ${COUNTRY_BY_ID.get(wrong).name}.`;
+  tap(wrong);
+  expect(await screen.findByText(hint)).toBeInTheDocument();
+
+  // Keep trying is the same button in the same place, so a double tap lands on it. The hint comes back.
+  const button = screen.getByRole("button", { name: "Show me" });
+  fireEvent.click(button);
+  expect(await screen.findByText("Give up on this one?")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Keep trying" })).toBe(button);
+  fireEvent.click(button);
+  expect(await screen.findByText(hint)).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Show it" })).toBeNull();
+
+  // Escape closes the question, not the game.
+  fireEvent.click(screen.getByRole("button", { name: "Show me" }));
+  expect(await screen.findByText("Give up on this one?")).toBeInTheDocument();
+  fireEvent.keyDown(window, { key: "Escape" });
+  expect(await screen.findByText(hint)).toBeInTheDocument();
+  expect(screen.getByLabelText(titleOf(first))).toBeInTheDocument();
+
+  // So does playing on: the tap counts as a guess.
+  fireEvent.click(screen.getByRole("button", { name: "Show me" }));
+  expect(await screen.findByText("Give up on this one?")).toBeInTheDocument();
+  tap(other);
+  expect(await screen.findByText(`That's ${COUNTRY_BY_ID.get(other).name}.`)).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Show it" })).toBeNull();
+  expect(screen.getByLabelText("1 try left")).toBeInTheDocument();
+  expect(saved().daily[today].marks).toEqual([]);
 });
 
 test("a daily left half-way is picked up where it was", async () => {

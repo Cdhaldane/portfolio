@@ -27,6 +27,13 @@ export function missLine({ name, hint, misses, roundKm }) {
 
 export const repeatLine = (name) => `You already tried ${name}.`;
 
+/** Before the answer is given away: what it costs. `streak` is training's run. */
+export function sureLine({ daily, streak = 0 }) {
+  const lead = "Give up on this one?";
+  if (daily) return { lead, fact: "It scores no points." };
+  return { lead, fact: streak > 1 ? `It ends your run of ${streak}.` : "It comes back in a few questions." };
+}
+
 /** A click on land that is not on the quiz list. Never costs a try. */
 export function territoryLine(place) {
   if (place.of) return `${place.name} belongs to ${place.of}, so it isn't on the list.`;

@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { COUNTRY_BY_ID } from "../data/countries.mjs";
 import { between, roundKm } from "./world.mjs";
-import { duelLine, factLine, missLine, playerName, promptFor, standingLine, territoryLine, verdict, winLine } from "./copy.mjs";
+import { duelLine, factLine, missLine, playerName, promptFor, standingLine, sureLine, territoryLine, verdict, winLine } from "./copy.mjs";
 import { boardOf } from "./sync.mjs";
 import { named, world } from "./atlas.test-util.mjs";
 
@@ -30,6 +30,12 @@ test("land that is not on the list explains itself", () => {
   assert.equal(territoryLine(named("Greenland")), "Greenland belongs to Denmark, so it isn't on the list.");
   assert.equal(territoryLine(named("Western Sahara")), "Western Sahara: a disputed territory. Not on the list.");
   assert.equal(territoryLine(named("Antarctica")), "Antarctica: no country owns it. Not on the list.");
+});
+
+test("giving up says what it costs", () => {
+  assert.equal(sureLine({ daily: true, streak: 4 }).fact, "It scores no points.");
+  assert.equal(sureLine({ daily: false, streak: 4 }).fact, "It ends your run of 4.");
+  assert.equal(sureLine({ daily: false, streak: 0 }).fact, "It comes back in a few questions.");
 });
 
 test("verdicts and win lines cover every score", () => {

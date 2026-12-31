@@ -966,9 +966,22 @@
 .geo-note > div {
   width: 100%;
 }
-.geo-dock-row > .geo-btn {
+.geo-dock-actions {
   grid-area: action;
   justify-self: end;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.geo .geo-btn.is-yes {
+  padding: 0 16px;
+  animation: geo-yes 0.24s var(--g-ease) backwards;
+}
+@keyframes geo-yes {
+  from {
+    opacity: 0;
+    transform: translateX(10px);
+  }
 }
 .geo-note-text {
   margin: 0;
@@ -1593,6 +1606,7 @@
 @media (prefers-reduced-motion: reduce) {
   .geo-aurora,
   .geo-trail .is-now,
+  .geo .geo-btn.is-yes,
   .geo-hero::after {
     animation: none;
   }

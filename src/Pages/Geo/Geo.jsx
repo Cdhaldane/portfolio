@@ -25,7 +25,7 @@ import {
   startSession,
   trainingPool,
 } from "./core/game.mjs";
-import { factLine, missLine, repeatLine, territoryLine, winLine } from "./core/copy.mjs";
+import { factLine, missLine, repeatLine, sureLine, territoryLine, winLine } from "./core/copy.mjs";
 import { load, pruned, save } from "./core/store.mjs";
 import { boardOf } from "./core/sync.mjs";
 import { useAccount } from "./account/useAccount";
@@ -369,6 +369,16 @@ const Geo = () => {
   };
   pickRef.current = onPick;
 
+  // "Show me" asks first. The question is a note like any other, so a tap on
+  // the map answers it by playing on; `back` is the hint it stood in front of.
+  const sure = note?.kind === "sure";
+  const askReveal = () => {
+    if (play?.round.status !== "asking" || sure) return;
+    say({ kind: "sure", ...sureLine({ daily: play.mode === "daily", streak: play.session?.streak }), back: note });
+  };
+  const keepTrying = () => {
+    if (sure) say(note.back);
+  };
   const reveal = () => {
     if (play?.round.status === "asking") finish(giveUp(play.round));
   };
@@ -389,8 +399,8 @@ const Geo = () => {
   };
   const nextRef = useRef(next);
   nextRef.current = next;
-  const homeRef = useRef(goHome);
-  homeRef.current = goHome;
+  const escapeRef = useRef(goHome);
+  escapeRef.current = sure ? keepTrying : goHome;
 
   // A right answer moves on by itself; a miss waits to be looked at.
   const roundStatus = play?.round.status;
@@ -450,7 +460,7 @@ const Geo = () => {
     else globe.focus(doneQuestions[focused].id);
   }, [globe, screen, focused, doneQuestions]);
 
-  /* --- keys: arrows turn, +/- zoom, Enter moves on, Escape leaves --- */
+  /* --- keys: arrows turn, +/- zoom, Enter moves on, Escape backs out --- */
   const doorOpen = account.door === "signin";
   const { closeDoor } = account;
   useEffect(() => {
@@ -462,7 +472,7 @@ const Geo = () => {
         return undefined;
       }
       const onControl = Boolean(e.target?.closest?.("button, a, input, select, textarea"));
-      if (e.key === "Escape" && screen !== "home") return homeRef.current();
+      if (e.key === "Escape" && screen !== "home") return escapeRef.current();
       if ((e.key === "Enter" || e.key === " ") && !onControl && screen === "play") {
         e.preventDefault();
         return nextRef.current();
@@ -588,7 +598,9 @@ const Geo = () => {
             deck={store.deck}
             autoMs={roundStatus === "correct" ? AUTO_MS : 0}
             onNext={next}
+            onAskReveal={askReveal}
             onReveal={reveal}
+            onKeepTrying={keepTrying}
             onQuit={goHome}
           />
         )}

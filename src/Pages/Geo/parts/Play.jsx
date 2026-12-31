@@ -14,6 +14,7 @@ import { EASE, IconArrow, IconBack, IconNext, Kinetic } from "./bits";
  *   { kind: "info", text }                          a tap that cost nothing
  *   { kind: "win", lead, fact, points }             the answer, found
  *   { kind: "lost", lead, fact }                    the answer, shown
+ *   { kind: "sure", lead, fact }                    "Show me", asking first
  */
 
 const DECK_NAME = { countries: "Countries", capitals: "Capitals", mixed: "Countries and capitals" };
@@ -55,10 +56,11 @@ const Note = ({ note, kind }) => {
   );
 };
 
-const Play = ({ play, country, note, noteId, number, marks, score, mastered, region, deck, autoMs, onNext, onReveal, onQuit }) => {
+const Play = ({ play, country, note, noteId, number, marks, score, mastered, region, deck, autoMs, onNext, onAskReveal, onReveal, onKeepTrying, onQuit }) => {
   const reduce = useReducedMotion();
   const { round, mode, index } = play;
   const asking = round.status === "asking";
+  const sure = asking && note?.kind === "sure";
   const daily = mode === "daily";
   const last = daily && index === DAILY_LENGTH - 1;
   const left = TRIES - round.picks.length;
@@ -154,21 +156,29 @@ const Play = ({ play, country, note, noteId, number, marks, score, mastered, reg
             </AnimatePresence>
           </div>
 
-          {asking ? (
-            <button type="button" className="geo-btn is-ghost" onClick={onReveal}>
-              Show me
-            </button>
-          ) : (
-            <button
-              type="button"
-              className={`geo-btn is-primary ${autoMs ? "is-timed" : ""}`}
-              style={autoMs ? { "--auto": `${autoMs}ms` } : undefined}
-              onClick={onNext}
-            >
-              <span>{last ? "See how you did" : "Next"}</span>
-              <IconNext />
-            </button>
-          )}
+          {/* Keep trying takes Show me's own place, so a double tap backs out instead of giving the answer away. */}
+          <div className="geo-dock-actions">
+            {sure && (
+              <button type="button" className="geo-btn is-yes" onClick={onReveal}>
+                Show it
+              </button>
+            )}
+            {asking ? (
+              <button type="button" className="geo-btn is-ghost" onClick={sure ? onKeepTrying : onAskReveal}>
+                {sure ? "Keep trying" : "Show me"}
+              </button>
+            ) : (
+              <button
+                type="button"
+                className={`geo-btn is-primary ${autoMs ? "is-timed" : ""}`}
+                style={autoMs ? { "--auto": `${autoMs}ms` } : undefined}
+                onClick={onNext}
+              >
+                <span>{last ? "See how you did" : "Next"}</span>
+                <IconNext />
+              </button>
+            )}
+          </div>
         </div>
       </footer>
     </motion.section>
