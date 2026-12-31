@@ -15,14 +15,14 @@ const {
 const CARD_PAYMENT = "ONLINE BILL PAYMENT CANADIAN TIRE MASTERCARD";
 const CITI = "ONLINE BILL PAYMENT HOME DEPOT - CITI CARDS";
 const WEEKLY = "WITHDRAWAL WEEKLY DEPOSIT FROM CHARLIE";
-const TFR_OUT = "WITHDRAWAL MD TFR TO (…6011) CK";
-const TFR_IN = "DEPOSIT TRANSFER FROM (…6011)";
+const TFR_OUT = "WITHDRAWAL MD TFR TO (…4321) CK";
+const TFR_IN = "DEPOSIT TRANSFER FROM (…4321)";
 const AVISO = "EXTERNAL WITHDRAWAL MISCELLANEOUS PAYMENTS AVISO FNCL";
-const PAYROLL = "EXTERNAL DEPOSIT PAYROLL DEPOSIT NATIONAL SHUNT SERVICE LTD CPT";
+const PAYROLL = "EXTERNAL DEPOSIT PAYROLL DEPOSIT SAMPLE EMPLOYER LTD CPT";
 const POS = "POINT OF SALE WITHDRAWAL ALMOST PERFECT";
 const TOLLS = "ONLINE BILL PAYMENT 407 ETR";
-const INSURANCE = "EXTERNAL WITHDRAWAL INSURANCE AVIVA INSURANCE (…9301) 10";
-const LOAN = "EXTERNAL WITHDRAWAL MISCELLANEOUS PAYMENTS NSLSC (…7632)";
+const INSURANCE = "EXTERNAL WITHDRAWAL INSURANCE AVIVA INSURANCE (…1111) 10";
+const LOAN = "EXTERNAL WITHDRAWAL MISCELLANEOUS PAYMENTS NSLSC (…2222)";
 
 test("credit-card payments are excluded, not filed under the store", () => {
   // The Triangle statement's purchases are already imported; counting the
@@ -194,7 +194,7 @@ test("the whole real statement classifies as expected", () => {
     { postedDate: "2026-08-07", merchantClean: WEEKLY, amountCents: 50000 },
     { postedDate: "2026-08-07", merchantClean: TFR_IN, amountCents: -2500 },
     { postedDate: "2026-08-08", merchantClean: TFR_OUT, amountCents: 6290 },
-    { postedDate: "2026-08-12", merchantClean: PAYROLL, amountCents: -99965 },
+    { postedDate: "2026-08-12", merchantClean: PAYROLL, amountCents: -100000 },
     { postedDate: "2026-08-13", merchantClean: CARD_PAYMENT, amountCents: 110570 },
     { postedDate: "2026-08-26", merchantClean: POS, amountCents: 1481 },
     { postedDate: "2026-08-27", merchantClean: CITI, amountCents: 10000 },

@@ -1,0 +1,170 @@
+/* Ask tab (.ask-*). Reads its tokens from the ancestor .bud wrapper. */
+
+.ask {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.ask-start h2 {
+  font-family: "Space Grotesk", sans-serif;
+  font-weight: 600;
+  font-size: 1.25rem;
+  margin: 0 0 14px;
+}
+
+.ask-examples {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.ask-examples button {
+  font: inherit;
+  font-size: 0.9rem;
+  text-align: left;
+  color: var(--ink);
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 10px 14px;
+  cursor: pointer;
+  transition: border-color 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.ask-examples button:hover {
+  border-color: var(--blue);
+}
+
+.ask-turns {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.ask-turns li {
+  max-width: 62ch;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  animation: ask-in 0.35s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes ask-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
+.ask-turns .is-user {
+  align-self: flex-end;
+  padding: 10px 16px;
+  color: #fff;
+  background: #2458e0;
+  border-radius: 16px;
+}
+
+.ask-turns p,
+.ask-turns ul {
+  margin: 0 0 8px;
+}
+
+.ask-turns p:last-child,
+.ask-turns ul:last-child {
+  margin-bottom: 0;
+}
+
+.ask-turns ul {
+  padding-left: 20px;
+}
+
+/* The list items inside an answer aren't turns. */
+.ask-turns ul li {
+  animation: none;
+}
+
+.ask-turns .is-busy {
+  color: var(--ink-soft);
+}
+
+.ask-form {
+  display: flex;
+  gap: 8px;
+}
+
+.ask-form input {
+  flex: 1;
+  min-width: 0;
+  font-family: "Inter", system-ui, sans-serif;
+  font-size: 0.95rem;
+  color: var(--ink);
+  background-color: #f5f7f1;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 12px 16px;
+}
+
+[data-theme="dark"] .ask-form input {
+  background-color: #1d1f1a;
+}
+
+.ask-form button {
+  font-family: "Space Grotesk", sans-serif;
+  font-weight: 600;
+  color: #fff;
+  background: #2458e0;
+  border: none;
+  border-radius: 12px;
+  min-height: 44px;
+  padding: 0 22px;
+  cursor: pointer;
+}
+
+.ask-form button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.ask-form input:focus-visible,
+.ask-form button:focus-visible,
+.ask-examples button:focus-visible,
+.ask-note button:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+
+.ask-error {
+  margin: 0;
+  font-size: 0.9rem;
+  color: var(--bad-text);
+}
+
+.ask-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 16px;
+  margin: 0;
+  font-size: 0.82rem;
+  color: var(--ink-soft);
+}
+
+.ask-note button {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: none;
+  padding: 8px 0;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ask-turns li {
+    animation: none;
+  }
+}

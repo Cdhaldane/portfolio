@@ -11,7 +11,7 @@ import {
   incomeForMonth,
   recurringActiveIn,
 } from "../format";
-import { activeMembers, memberLabel, memberInitials } from "../members";
+import { activeMembers, memberLabel, memberInitials, rowsFor } from "../members";
 import Dropdown from "../Dropdown";
 import "./SpendingDashboard.css";
 
@@ -22,8 +22,8 @@ import "./SpendingDashboard.css";
  * In a shared household everything on this page answers for ONE scope at a
  * time — the whole household or a single member — driven by the pills in
  * the controls row. A member's numbers are real, not estimates: their cards'
- * charges, their own bills plus an even 1/N share of shared bills, and their
- * own income sources. Budgets are the one deliberate exception (a household
+ * charges plus an even 1/N share of joint accounts, their own bills plus the
+ * same share of shared bills, and their own income sources. Budgets are the one deliberate exception (a household
  * cap tracked against one person would under-report) and say so with a chip.
  *
  * Chart design per the dataviz method: spending is a magnitude job, so the
@@ -34,9 +34,8 @@ import "./SpendingDashboard.css";
  * POSITION carries the sign and sage/coral only reinforce it, always beside
  * signed words.
  *
- * Receives fetchJson(path, options) from the parent instead of touching
- * Clerk directly, so the dev-only preview route can render it with mock
- * data outside the auth gate.
+ * Receives fetchJson(path, options) from the parent, so the dev-only preview
+ * route can render it with mock data.
  */
 
 const VBW = 720;
@@ -49,14 +48,12 @@ const SAV_PAD = { l: 48, r: 10, t: 22, b: 26 };
 const titleCase = (s) =>
   s.toLowerCase().replace(/\b[a-z]/g, (c) => c.toUpperCase());
 
-// month key -> { card, txCount, byCategory: Map } (card spending only).
-// The summary splits rows by card owner; pass a member user id to keep only
-// that person's charges, or null for the whole household. Always sums with
-// += — several rows can share a (month, category).
-const buildMonthIndex = (rows, member) => {
+// month key -> { card, txCount, byCategory: Map } (statement spending only).
+// The summary splits rows by whose account it is; rowsFor() keeps one person's.
+// Always sums with += — several rows can share a (month, category).
+const buildMonthIndex = (rows) => {
   const index = new Map();
   for (const row of rows) {
-    if (member && row.member_user_id !== member) continue;
     let entry = index.get(row.month);
     if (!entry) {
       entry = { card: 0, txCount: 0, byCategory: new Map() };
@@ -74,7 +71,6 @@ const SpendingDashboard = ({
   onMutate,
   fetchJson,
   onOpenTransactions,
-  onOpenUpload,
   shared,
   youUserId,
   members,
@@ -122,6 +118,7 @@ const SpendingDashboard = ({
   const [tip, setTip] = useState(null);
   const [savTip, setSavTip] = useState(null);
   const [catBusy, setCatBusy] = useState(false);
+  const [sortNote, setSortNote] = useState("");
   const [trackBusy, setTrackBusy] = useState(null);
 
   const [editingCat, setEditingCat] = useState(null);
@@ -177,10 +174,13 @@ const SpendingDashboard = ({
   // budgets card reads it, and it anchors the month window so the chart's
   // x-axis doesn't shift when the scope flips. monthIndex is the active
   // scope everything else reads.
-  const monthIndexAll = useMemo(() => buildMonthIndex(data?.months || [], null), [data]);
+  const monthIndexAll = useMemo(() => buildMonthIndex(data?.months || []), [data]);
   const monthIndex = useMemo(
-    () => (scopeMember ? buildMonthIndex(data?.months || [], scopeMember) : monthIndexAll),
-    [data, scopeMember, monthIndexAll]
+    () =>
+      scopeMember
+        ? buildMonthIndex(rowsFor(data?.months || [], scopeMember, memberCount))
+        : monthIndexAll,
+    [data, scopeMember, memberCount, monthIndexAll]
   );
 
   // Merchant rows aggregated to (month, merchant) in the active scope. The
@@ -189,8 +189,7 @@ const SpendingDashboard = ({
   // not one member's slice clobbering another's.
   const merchantRows = useMemo(() => {
     const acc = new Map();
-    for (const r of data?.merchants || []) {
-      if (scopeMember && r.member_user_id !== scopeMember) continue;
+    for (const r of rowsFor(data?.merchants || [], scopeMember, memberCount)) {
       const k = `${r.month} ${r.merchant_clean}`;
       const cur = acc.get(k);
       if (cur) {
@@ -206,7 +205,7 @@ const SpendingDashboard = ({
       }
     }
     return [...acc.values()].filter((r) => r.spend_cents > 0 || r.tx_count > 0);
-  }, [data, scopeMember]);
+  }, [data, scopeMember, memberCount]);
 
   const monthKeys = useMemo(() => [...monthIndexAll.keys()].sort(), [monthIndexAll]);
   const latestMonth = monthKeys[monthKeys.length - 1] || null;
@@ -553,10 +552,13 @@ const SpendingDashboard = ({
     });
     setCatBusy(false);
     if (res.ok && body?.ok) {
+      setSortNote(
+        body.aiError || (body.remaining > 0 ? `Sorted ${body.updated}. The rest aren't clear from their names.` : "")
+      );
       await load();
       onMutate?.();
     } else {
-      setError(body?.error || "Auto-categorize failed — try again.");
+      setError(body?.error || "Couldn't sort those. Try again.");
     }
   };
 
@@ -693,16 +695,13 @@ const SpendingDashboard = ({
         ? [selected]
         : Array.from({ length: 12 }, (_, i) => `${selected}-${String(i + 1).padStart(2, "0")}`)
             .filter((k) => !latestMonth || k <= latestMonth);
-    // member userId -> month -> card cents, straight off the raw rows
-    const cardBy = new Map();
-    for (const r of data?.months || []) {
-      let inner = cardBy.get(r.member_user_id);
-      if (!inner) {
-        inner = new Map();
-        cardBy.set(r.member_user_id, inner);
-      }
-      inner.set(r.month, (inner.get(r.month) || 0) + r.spend_cents);
-    }
+    // member userId -> their months, joint accounts shared out like the scope does
+    const cardBy = new Map(
+      memberList.map((m) => [
+        m.userId,
+        buildMonthIndex(rowsFor(data?.months || [], m.userId, memberCount)),
+      ])
+    );
     // Per-bill share rounding, EXACTLY like scopedRecurring builds a member's
     // list — round(sum/N) instead would disagree with the member's own tiles
     // by a cent per bill.
@@ -718,7 +717,7 @@ const SpendingDashboard = ({
       let out = 0;
       let inc = 0;
       for (const k of keys) {
-        out += cardBy.get(m.userId)?.get(k) || 0;
+        out += cardBy.get(m.userId)?.get(k)?.card || 0;
         out += fixedForMonth(bills, k);
         inc += incomeForMonth(ownIncome, k);
       }
@@ -795,22 +794,6 @@ const SpendingDashboard = ({
   );
   const spentFor = (category) => householdSpentByCategory.get(category) || 0;
 
-  // Statement freshness per account. Stale = no transactions in ~40 days
-  // (a statement cycle plus grace) — the nudge to go upload.
-  const accountFreshness = (data?.accounts || []).map((a) => {
-    if (!a.last_tx_date) return { ...a, state: "empty", label2: "no data yet" };
-    const days = Math.floor(
-      (Date.now() - Date.parse(`${a.last_tx_date}T00:00:00Z`)) / 86400000
-    );
-    const pretty = new Date(`${a.last_tx_date}T00:00:00Z`).toLocaleDateString(
-      undefined,
-      { month: "short", day: "numeric", timeZone: "UTC" }
-    );
-    return days > 40
-      ? { ...a, state: "stale", label2: `nothing since ${pretty}` }
-      : { ...a, state: "fresh", label2: `data through ${pretty}` };
-  });
-
   return (
     <div className={`bdb ${busy ? "is-refreshing" : ""}`}>
       {/* A refresh that fails after data has loaded must be visible — the
@@ -821,28 +804,6 @@ const SpendingDashboard = ({
           <button type="button" className="bdb-chip bdb-chip--small" onClick={load}>
             Retry
           </button>
-        </div>
-      )}
-
-      {/* ---- statement freshness ---- */}
-      {accountFreshness.length > 0 && (
-        <div className="bdb-fresh" aria-label="Statement freshness">
-          {accountFreshness.map((a) => (
-            <button
-              key={a.id}
-              type="button"
-              className={`bdb-fresh-chip is-${a.state}`}
-              onClick={() => onOpenUpload?.()}
-              title={
-                a.state === "fresh"
-                  ? `${a.label} is up to date — click to upload more`
-                  : `${a.label} needs a statement upload`
-              }
-            >
-              <span className="bdb-fresh-dot" aria-hidden="true" />
-              {a.label} · {a.label2}
-            </button>
-          ))}
         </div>
       )}
 
@@ -920,9 +881,7 @@ const SpendingDashboard = ({
             </div>
           ) : (
             <div className="bdb-tile">
-              <p className="bdb-tile-label">
-                {personal ? "Bills / month" : "Fixed monthly"}
-              </p>
+              <p className="bdb-tile-label">Bills per month</p>
               <p className="bdb-tile-value">{fmtMoney(tiles.fixedNow, { compact: true })}</p>
               <p className="bdb-tile-sub">
                 {scopedRecurring.length
@@ -930,8 +889,8 @@ const SpendingDashboard = ({
                       scopedRecurring.filter(
                         (r) => recurringActiveIn(r, latestMonth) && !r.on_card
                       ).length
-                    } payments${personal ? " incl. shared splits" : ""} · Income & bills tab`
-                  : "add bills in the Income & bills tab"}
+                    } payments${personal ? ", shared ones split" : ""}`
+                  : "none added yet"}
               </p>
             </div>
           )}
@@ -944,8 +903,7 @@ const SpendingDashboard = ({
                 {scopedIncome.filter((s) => recurringActiveIn(s, latestMonth)).length} source
                 {scopedIncome.filter((s) => recurringActiveIn(s, latestMonth)).length === 1
                   ? ""
-                  : "s"}{" "}
-                · Income & bills tab
+                  : "s"}
               </p>
             </div>
           ) : (
@@ -958,17 +916,16 @@ const SpendingDashboard = ({
             </div>
           )}
 
-          <div className="bdb-tile">
-            <p className="bdb-tile-label">Uncategorized charges</p>
-            <p className="bdb-tile-value">{data.uncategorizedCount}</p>
-            {data.uncategorizedCount > 0 ? (
+          {data.uncategorizedCount > 0 && (
+            <div className="bdb-tile">
+              <p className="bdb-tile-label">Without a category</p>
+              <p className="bdb-tile-value">{data.uncategorizedCount}</p>
               <button type="button" className="bdb-chip" onClick={autoCategorize} disabled={catBusy}>
-                {catBusy ? "Sorting…" : "Auto-categorize"}
+                {catBusy ? "Sorting…" : "Sort them"}
               </button>
-            ) : (
-              <p className="bdb-tile-sub">all sorted ✓</p>
-            )}
-          </div>
+              {sortNote && <p className="bdb-tile-sub">{sortNote}</p>}
+            </div>
+          )}
         </div>
       )}
 
@@ -1592,7 +1549,9 @@ const SpendingDashboard = ({
                         ) : (
                           drill.rows.map((row) => {
                             const pct = row.count_pct ?? 100;
-                            const effective = Math.round((row.amount_cents * pct) / 100);
+                            // One person's view holds their share of a joint account.
+                            const joint = scopeMember && row.account_shared ? memberCount : 1;
+                            const effective = Math.round((row.amount_cents * pct) / 100 / joint);
                             return (
                               <div
                                 className={`bdb-drill-row ${pct === 0 ? "is-excluded" : ""}`}
@@ -1607,11 +1566,14 @@ const SpendingDashboard = ({
                                   {pct > 0 && pct < 100 && (
                                     <em className="bdb-drill-flag"> {pct}% counted</em>
                                   )}
+                                  {pct > 0 && joint > 1 && (
+                                    <em className="bdb-drill-flag"> joint, 1/{joint}</em>
+                                  )}
                                 </span>
                                 <span
                                   className="bdb-drill-amount"
                                   title={
-                                    pct < 100
+                                    pct < 100 || joint > 1
                                       ? `Full charge ${fmtMoneyExact(row.amount_cents)}`
                                       : undefined
                                   }

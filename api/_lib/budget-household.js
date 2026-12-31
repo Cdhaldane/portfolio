@@ -1,7 +1,7 @@
 // Household resolution + membership for /api/budget/* — NOT an endpoint
 // (the `_lib` prefix keeps Vercel from routing to it).
 //
-// Every data handler runs requireUser() first (identity + allowlist, no DB)
+// Every data handler runs requireUser() first (identity and access, app-auth.js)
 // and then resolveHousehold() to learn WHICH LEDGER that person belongs to.
 // The household id is the only tenancy filter in the app; a caller can never
 // name one, it is always derived from their verified session.
@@ -15,7 +15,7 @@
 // only uploader) — so re-uploading an old statement still dedupes, and two
 // members uploading the same statement produce the same hash instead of
 // double-importing. Never salt it with the *caller's* id.
-const { HttpError } = require("./budget-auth");
+const { HttpError } = require("./http-error");
 const { hashInviteCode, inviteExpiry, newInviteCode } = require("./budget-invite");
 
 const HOUSEHOLD_NAME_MAX = 60;

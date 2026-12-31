@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { useAuth } from "@clerk/clerk-react";
-import { budgetFetch } from "../api";
+import { useApi } from "../session";
 import {
   fmtMoney,
   fmtMoneyExact,
@@ -31,7 +30,7 @@ const cadenceLabel = (value) =>
   CADENCES.find((c) => c.value === value)?.label || value;
 
 const IncomePanel = ({ onMutate, refreshToken, members, youUserId }) => {
-  const { getToken } = useAuth();
+  const api = useApi();
   const [items, setItems] = useState([]);
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState("");
@@ -44,10 +43,10 @@ const IncomePanel = ({ onMutate, refreshToken, members, youUserId }) => {
   const shared = memberList.length > 1;
 
   const load = useCallback(async () => {
-    const { res, data } = await budgetFetch(getToken, "/api/budget/income");
+    const { res, data } = await api("/api/budget/income");
     if (res.ok && data) setItems(data.income || []);
     setLoaded(true);
-  }, [getToken]);
+  }, [api]);
 
   // refreshToken: a household join swaps the whole ledger under this
   // already-mounted list, so a bump from Budgetter has to reach it.
@@ -80,7 +79,7 @@ const IncomePanel = ({ onMutate, refreshToken, members, youUserId }) => {
       return;
     }
     setBusy(true);
-    const { res, data } = await budgetFetch(getToken, "/api/budget/income", {
+    const { res, data } = await api("/api/budget/income", {
       method: "POST",
       body: JSON.stringify({
         label: form.label.trim(),
@@ -124,7 +123,7 @@ const IncomePanel = ({ onMutate, refreshToken, members, youUserId }) => {
     // a departed member editable (and their history intact).
     const curOwner = items.find((i) => i.id === id)?.member_user_id || "";
     const ownerChanged = (editForm.memberUserId || "") !== curOwner;
-    const { res, data } = await budgetFetch(getToken, "/api/budget/income", {
+    const { res, data } = await api("/api/budget/income", {
       method: "PATCH",
       body: JSON.stringify({
         id,
@@ -153,7 +152,7 @@ const IncomePanel = ({ onMutate, refreshToken, members, youUserId }) => {
   const endItem = async (id) => {
     setError("");
     setBusy(true);
-    const { res, data } = await budgetFetch(getToken, "/api/budget/income", {
+    const { res, data } = await api("/api/budget/income", {
       method: "PATCH",
       body: JSON.stringify({ id, endMonth: addMonths(thisMonth, -1) }),
     });
@@ -169,7 +168,7 @@ const IncomePanel = ({ onMutate, refreshToken, members, youUserId }) => {
   const remove = async (id) => {
     setError("");
     setBusy(true);
-    const { res, data } = await budgetFetch(getToken, `/api/budget/income?id=${id}`, {
+    const { res, data } = await api(`/api/budget/income?id=${id}`, {
       method: "DELETE",
     });
     setBusy(false);
@@ -312,13 +311,11 @@ const IncomePanel = ({ onMutate, refreshToken, members, youUserId }) => {
         <div>
           <h2 className="rec-h">Income</h2>
           <p className="rec-sub">
-            Paycheques and other regular money in. Weekly and biweekly pay is
-            averaged to a monthly figure (×52÷12) so savings read against a
-            steady baseline.
+            Regular money in. Weekly pay is averaged over the year.
           </p>
         </div>
         <div className="rec-total rec-total--income">
-          <span className="rec-total-label">Income / month</span>
+          <span className="rec-total-label">Per month</span>
           <span className="rec-total-value">≈ {fmtMoney(monthlyTotal)}</span>
         </div>
       </div>

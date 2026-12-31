@@ -15,12 +15,14 @@
 // its transfers and card payments excluded — see budget-chequing.js), so
 // flipping it later would leave already-imported rows classified under rules
 // that no longer apply. Delete and re-import instead.
-const { requireUser, sendAuthError } = require("../budget-auth");
+const { requireUser, sendAuthError } = require("../app-auth");
 const { getSql, ensureTables } = require("../budget-db");
 const { resolveHousehold, activeMemberIds } = require("../budget-household");
 
-const BANKS = ["amex", "td", "triangle", "kawartha", "other"];
-const KINDS = ["card", "chequing"];
+// "loc" is a line of credit. "shared" (below) marks a joint account: it is
+// the household's, not one person's, so per-person views split it evenly.
+const BANKS = ["amex", "td", "triangle", "kawartha", "tangerine", "other"];
+const KINDS = ["card", "chequing", "loc"];
 const LABEL_MAX = 60;
 
 // Visa/Mastercard/Amex PANs run 13-19 digits, with or without separators.
@@ -48,12 +50,16 @@ module.exports = async (req, res) => {
 
     if (req.method === "GET") {
       const accounts = await sql`
-        SELECT id, bank, label, last4, kind, created_at,
-               COALESCE(member_user_id, user_id) AS member_user_id,
-               user_id AS added_by
-          FROM budget_accounts
-         WHERE household_id = ${household.id}
-         ORDER BY created_at ASC
+        SELECT a.id, a.bank, a.label, a.last4, a.kind, a.shared, a.created_at,
+               COALESCE(a.member_user_id, a.user_id) AS member_user_id,
+               a.user_id AS added_by,
+               to_char(MIN(t.posted_date), 'YYYY-MM-DD') AS first_date,
+               to_char(MAX(t.posted_date), 'YYYY-MM-DD') AS last_date
+          FROM budget_accounts a
+          LEFT JOIN budget_transactions t ON t.account_id = a.id AND t.household_id = a.household_id
+         WHERE a.household_id = ${household.id}
+         GROUP BY a.id
+         ORDER BY a.created_at ASC
       `;
       return res.status(200).json({ configured: true, accounts });
     }
@@ -102,9 +108,9 @@ module.exports = async (req, res) => {
       }
 
       const inserted = await sql`
-        INSERT INTO budget_accounts (user_id, household_id, member_user_id, bank, label, last4, kind)
-        VALUES (${userId}, ${household.id}, ${memberUserId}, ${cleanBank}, ${cleanLabel}, ${cleanLast4}, ${cleanKind})
-        RETURNING id, bank, label, last4, kind, member_user_id, created_at
+        INSERT INTO budget_accounts (user_id, household_id, member_user_id, bank, label, last4, kind, shared)
+        VALUES (${userId}, ${household.id}, ${memberUserId}, ${cleanBank}, ${cleanLabel}, ${cleanLast4}, ${cleanKind}, ${req.body?.shared === true})
+        RETURNING id, bank, label, last4, kind, shared, member_user_id, created_at
       `;
       return res.status(201).json({ ok: true, account: inserted[0] });
     }
@@ -116,7 +122,7 @@ module.exports = async (req, res) => {
       }
 
       const existing = await sql`
-        SELECT id, bank, label, last4, user_id, member_user_id
+        SELECT id, bank, label, last4, user_id, member_user_id, shared
           FROM budget_accounts
          WHERE id = ${id} AND household_id = ${household.id}
       `;
@@ -151,11 +157,13 @@ module.exports = async (req, res) => {
         }
       }
 
+      const shared = typeof req.body?.shared === "boolean" ? req.body.shared : current.shared;
+
       const [account] = await sql`
         UPDATE budget_accounts
-           SET label = ${label}, member_user_id = ${memberUserId}
+           SET label = ${label}, member_user_id = ${memberUserId}, shared = ${shared}
          WHERE id = ${id} AND household_id = ${household.id}
-        RETURNING id, bank, label, last4, kind, member_user_id, created_at
+        RETURNING id, bank, label, last4, kind, shared, member_user_id, created_at
       `;
       return res.status(200).json({ ok: true, account });
     }
@@ -167,3 +175,5 @@ module.exports = async (req, res) => {
     return res.status(500).json({ error: "Something went wrong. Please try again." });
   }
 };
+module.exports.BANKS = BANKS;
+module.exports.KINDS = KINDS;

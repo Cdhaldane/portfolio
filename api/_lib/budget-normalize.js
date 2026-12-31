@@ -9,6 +9,14 @@ const MAX_ROWS_PER_UPLOAD = 2000;
 const MERCHANT_MAX = 300;
 const FILENAME_MAX = 200;
 const AMOUNT_CENTS_MAX_ABS = 100_000_000; // $1,000,000.00 — generous, not unbounded
+// Every category a row can have, besides "uncategorized". The browser's list
+// (src/Pages/Budgetter/categories.js) must match; a test compares the two.
+const CATEGORIES = [
+  "Housing", "Groceries", "Dining", "Transport", "Bills", "Subscriptions",
+  "Shopping", "Travel", "Health", "Entertainment", "Fees", "Payments",
+  "Income", "Transfers", "Card payment", "Cash", "Other",
+];
+
 const DAY_MS = 86400000;
 const MIN_DATE_MS = Date.UTC(2000, 0, 1);
 
@@ -61,7 +69,16 @@ function normalizeRow(row) {
     }
   }
 
-  return { valid: true, postedDate: dateStr, merchantRaw, amountCents, countPct };
+  // The other decision a client may send: a category, from the fixed list only.
+  let category;
+  if (row?.category !== undefined && row?.category !== null && row.category !== "uncategorized") {
+    category = String(row.category);
+    if (!CATEGORIES.includes(category)) {
+      return { valid: false, reason: `"${category.slice(0, 40)}" isn't a category.` };
+    }
+  }
+
+  return { valid: true, postedDate: dateStr, merchantRaw, amountCents, countPct, category };
 }
 
 /**
@@ -210,6 +227,7 @@ function categoryFor(merchantClean, rules, extraRules = []) {
 }
 
 module.exports = {
+  CATEGORIES,
   MAX_ROWS_PER_UPLOAD,
   MERCHANT_MAX,
   FILENAME_MAX,

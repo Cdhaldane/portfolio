@@ -61,15 +61,6 @@
   }
 }
 
-.bud-gate-kicker {
-  font-family: "IBM Plex Mono", monospace;
-  font-size: 0.72rem;
-  letter-spacing: 0.24em;
-  text-transform: uppercase;
-  color: var(--blue-deep);
-  margin: 0;
-}
-
 .bud-gate-title {
   font-family: "Space Grotesk", sans-serif;
   font-weight: 700;
@@ -112,34 +103,94 @@
   color: var(--ink-soft);
 }
 
-.bud-gate-card code {
-  font-family: "IBM Plex Mono", monospace;
-  font-size: 0.85em;
-  color: var(--blue-deep);
-  word-break: break-all;
+.bud-gate-card p {
+  margin: 0;
+  overflow-wrap: anywhere;
 }
 
-.bud-gate-mono {
-  font-family: "IBM Plex Mono", monospace;
-  font-size: 0.72rem;
-  letter-spacing: 0.2em;
-  color: var(--bad-text);
-  margin: 0 0 10px;
-}
-
-/* Clerk's card supplies its own chrome — just position it. */
-.bud-gate-clerk {
-  width: 100%;
+/* ---- sign-in form ---- */
+.bud-gate-form {
   display: flex;
-  justify-content: flex-start;
+  flex-direction: column;
+  gap: 14px;
 }
 
-/* Clerk's prebuilt card is a fixed 25rem — wider than a 360px phone's
-   column. Cap it to the gate's width; the card's internals are fluid. */
-.bud-gate-clerk .cl-rootBox,
-.bud-gate-clerk .cl-cardBox {
-  width: 100%;
-  max-width: 100%;
+.bud-gate-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.bud-gate-field span {
+  font-family: "Space Grotesk", sans-serif;
+  font-weight: 600;
+  font-size: 0.88rem;
+  color: var(--ink);
+}
+
+.bud-gate-field small {
+  font-size: 0.8rem;
+}
+
+/* 16px, or iOS zooms the page when a field is focused. */
+.bud-gate-field input {
+  font: inherit;
+  font-size: 16px;
+  color: var(--ink);
+  background-color: #f5f7f1;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 11px 14px;
+}
+
+[data-theme="dark"] .bud-gate-field input {
+  background-color: #1d1f1a;
+}
+
+.bud-gate-submit {
+  align-self: stretch;
+  min-height: 46px;
+  font-family: "Space Grotesk", sans-serif;
+  font-weight: 600;
+  font-size: 1rem;
+  color: #fff;
+  background: #2458e0;
+  border: none;
+  border-radius: 12px;
+  padding: 0 22px;
+  cursor: pointer;
+}
+
+.bud-gate-submit:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.bud-gate-link {
+  font: inherit;
+  font-size: 0.88rem;
+  color: var(--ink-soft);
+  background: none;
+  border: none;
+  min-height: 40px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.bud-gate-field input:focus-visible,
+.bud-gate-submit:focus-visible,
+.bud-gate-link:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+
+.bud-gate-card .bud-gate-error {
+  color: var(--bad-text);
+}
+
+.bud-gate-error + .bud-gate-submit {
+  margin-top: 4px;
 }
 
 .bud-gate-back {
@@ -159,14 +210,6 @@
 
 .bud-gate-back:hover {
   color: var(--blue);
-}
-
-/* Same iOS focus-zoom clamp as the app shell — Clerk's inputs default to
-   ~13px. !important because clerk-js injects its own high-specificity CSS. */
-@media (max-width: 768px) {
-  .bud-gate-clerk input {
-    font-size: 16px !important;
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {

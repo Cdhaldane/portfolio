@@ -91,11 +91,11 @@ export function normalizeDate(raw) {
   return null;
 }
 
-/** "$1,234.56" / "1234.56" / "(12.00)" -> 123456 / 123456 / -1200 (integer cents). */
+/** "$1,234.56" / "(12.00)" / "12.00-" -> 123456 / -1200 / -1200 (integer cents). */
 export function parseAmountToCents(raw) {
   const s = String(raw || "").trim();
   if (!s) return null;
-  const negative = /^\(.*\)$/.test(s) || s.startsWith("-");
+  const negative = /^\(.*\)$/.test(s) || s.startsWith("-") || s.endsWith("-");
   const cleaned = s.replace(/[^0-9.]/g, "");
   if (!cleaned) return null;
   const value = Math.round(parseFloat(cleaned) * 100);

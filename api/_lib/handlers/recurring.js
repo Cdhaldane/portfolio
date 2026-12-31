@@ -19,7 +19,7 @@
 //   PATCH  -> { id, ...same fields..., endMonth?, memberUserId? }  partial
 //              update; memberUserId null makes the bill shared again
 //   DELETE -> ?id=N  remove entirely (PATCH endMonth to stop-but-keep-history)
-const { requireUser, sendAuthError } = require("../budget-auth");
+const { requireUser, sendAuthError } = require("../app-auth");
 const { getSql, ensureTables } = require("../budget-db");
 const { resolveHousehold, activeMemberIds } = require("../budget-household");
 

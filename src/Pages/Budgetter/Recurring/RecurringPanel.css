@@ -125,14 +125,6 @@
   background: rgba(111, 154, 94, 0.12);
 }
 
-/* Stack the two Monthly-tab panels with breathing room. */
-.bud-monthly {
-  display: flex;
-  flex-direction: column;
-  gap: 40px;
-  margin-top: 40px;
-}
-
 /* ---- add form ---- */
 .rec-add {
   display: flex;

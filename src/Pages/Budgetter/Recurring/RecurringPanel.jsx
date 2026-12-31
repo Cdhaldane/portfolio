@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { useAuth } from "@clerk/clerk-react";
-import { budgetFetch } from "../api";
+import { useApi } from "../session";
 import { CATEGORIES } from "../categories";
 import {
   fmtMoneyExact,
@@ -43,7 +42,7 @@ const ordinal = (n) => {
 };
 
 const RecurringPanel = ({ onMutate, refreshToken, members, youUserId }) => {
-  const { getToken } = useAuth();
+  const api = useApi();
   const [items, setItems] = useState([]);
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState("");
@@ -56,10 +55,10 @@ const RecurringPanel = ({ onMutate, refreshToken, members, youUserId }) => {
   const shared = memberList.length > 1;
 
   const load = useCallback(async () => {
-    const { res, data } = await budgetFetch(getToken, "/api/budget/recurring");
+    const { res, data } = await api("/api/budget/recurring");
     if (res.ok && data) setItems(data.recurring || []);
     setLoaded(true);
-  }, [getToken]);
+  }, [api]);
 
   // refreshToken: a write from another tab (the Afford planner pushing a car
   // payment in) has to reach this already-mounted list.
@@ -129,7 +128,7 @@ const RecurringPanel = ({ onMutate, refreshToken, members, youUserId }) => {
       return;
     }
     setBusy(true);
-    const { res, data } = await budgetFetch(getToken, "/api/budget/recurring", {
+    const { res, data } = await api("/api/budget/recurring", {
       method: "POST",
       body: JSON.stringify({
         label: form.label.trim(),
@@ -179,7 +178,7 @@ const RecurringPanel = ({ onMutate, refreshToken, members, youUserId }) => {
     // a departed member editable (and their history intact).
     const curOwner = items.find((i) => i.id === id)?.member_user_id || "";
     const ownerChanged = (editForm.memberUserId || "") !== curOwner;
-    const { res, data } = await budgetFetch(getToken, "/api/budget/recurring", {
+    const { res, data } = await api("/api/budget/recurring", {
       method: "PATCH",
       body: JSON.stringify({
         id,
@@ -210,7 +209,7 @@ const RecurringPanel = ({ onMutate, refreshToken, members, youUserId }) => {
   const endItem = async (id) => {
     setError("");
     setBusy(true);
-    const { res, data } = await budgetFetch(getToken, "/api/budget/recurring", {
+    const { res, data } = await api("/api/budget/recurring", {
       method: "PATCH",
       body: JSON.stringify({ id, endMonth: addMonths(thisMonth, -1) }),
     });
@@ -226,9 +225,7 @@ const RecurringPanel = ({ onMutate, refreshToken, members, youUserId }) => {
   const remove = async (id) => {
     setError("");
     setBusy(true);
-    const { res, data } = await budgetFetch(
-      getToken,
-      `/api/budget/recurring?id=${id}`,
+    const { res, data } = await api(`/api/budget/recurring?id=${id}`,
       { method: "DELETE" }
     );
     setBusy(false);
@@ -405,18 +402,13 @@ const RecurringPanel = ({ onMutate, refreshToken, members, youUserId }) => {
         <div>
           <h2 className="rec-h">Bills</h2>
           <p className="rec-sub">
-            Fixed costs — mortgage, insurance, hydro. The dashboard folds
-            these into every month they're active.
-            {shared &&
-              " Bills are shared by default (split evenly in per-person views); mark one as someone's if it's theirs alone."}{" "}
-            For bills charged to a card you upload (cell phone, streaming),
-            tick <em>billed to my card</em>: they're listed and reminded
-            about here, but the statement charges are what count — never
-            both.
+            Fixed costs, counted every month.
+            {shared && " Shared ones are split evenly between you."} Tick{" "}
+            <em>billed to my card</em> when the charge already comes in on a statement.
           </p>
         </div>
         <div className="rec-total">
-          <span className="rec-total-label">Fixed / month</span>
+          <span className="rec-total-label">Per month</span>
           <span className="rec-total-value">{fmtMoney(totalCents)}</span>
           {onCardCents > 0 && (
             <span className="rec-total-sub">

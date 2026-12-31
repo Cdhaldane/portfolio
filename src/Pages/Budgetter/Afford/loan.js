@@ -5,7 +5,7 @@
  * Every function here is pure and works in the app's storage units: integer
  * CENTS for money and BASIS POINTS for rates (690 bps = 6.9%), so nothing
  * drifts through a float and the numbers can be unit-tested without a DOM,
- * a database or a Clerk session. Dollars and percentages exist only at the
+ * a database or a session. Dollars and percentages exist only at the
  * form/display edge, exactly like the rest of Budgetter.
  */
 

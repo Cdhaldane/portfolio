@@ -1,7 +1,9 @@
-// Shared auth for /api/budget/* — NOT an endpoint itself (Vercel ignores
-// files under api/ that are prefixed with an underscore).
+// Clerk auth for the private tools that still sign in with it: Bowler, Garage,
+// Pantry, Top 5, Acta's desk and Geo. (Budgetter has its own users now, see
+// app-auth.js; the names below are older than that move.) NOT an endpoint
+// itself: Vercel ignores files under api/ prefixed with an underscore.
 //
-// Every budget function calls requireUser(req) before touching data. It:
+// Their functions call requireUser(req) before touching data. It:
 //   1. verifies the Clerk session JWT from the Authorization header
 //      (signature, expiry, issuer, authorized party) via @clerk/backend, and
 //   2. checks the verified user id against BUDGET_ALLOWED_USER_IDS (or the
@@ -18,6 +20,7 @@
 //   BUDGET_ALLOWED_USER_IDS  comma-separated, e.g. "user_2abc..., user_2def..."
 //   TOP5_EDITOR_USER_IDS     who may edit /dashboard/top5 (just Charlie)
 const { verifyToken } = require("@clerk/backend");
+const { HttpError, sendAuthError } = require("./http-error");
 
 // Local dev fallback: an unlinked `vercel dev` doesn't inject env into
 // functions. Pull secrets from .env.local if they aren't already present.
@@ -40,14 +43,6 @@ const AUTHORIZED_PARTIES = [
   "http://localhost:3030", // CRA dev server (npm start)
   "http://localhost:3000", // vercel dev
 ];
-
-class HttpError extends Error {
-  constructor(status, payload) {
-    super(payload.error || "HTTP error");
-    this.status = status;
-    this.payload = payload;
-  }
-}
 
 function allowedUserIds(envName = "BUDGET_ALLOWED_USER_IDS") {
   return (process.env[envName] || "")
@@ -109,15 +104,6 @@ async function requireUser(
   }
 
   return { userId, claims };
-}
-
-/** Translate a requireUser() throw into a JSON response. */
-function sendAuthError(res, err) {
-  if (err instanceof HttpError) {
-    return res.status(err.status).json(err.payload);
-  }
-  console.error("Budget auth error:", err);
-  return res.status(500).json({ error: "Something went wrong." });
 }
 
 module.exports = { requireUser, sendAuthError, HttpError, allowedUserIds };

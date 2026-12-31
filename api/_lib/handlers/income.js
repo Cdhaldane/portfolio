@@ -14,7 +14,7 @@
 //   POST   -> { label, amountCents, cadence, startMonth?, memberUserId? }
 //   PATCH  -> { id, ...same fields..., endMonth?, memberUserId? }
 //   DELETE -> ?id=N
-const { requireUser, sendAuthError } = require("../budget-auth");
+const { requireUser, sendAuthError } = require("../app-auth");
 const { getSql, ensureTables } = require("../budget-db");
 const { resolveHousehold, activeMemberIds } = require("../budget-household");
 

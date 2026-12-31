@@ -13,7 +13,7 @@
 //             { memberUserId, displayName } owner names someone else
 //   DELETE -> ?memberUserId=…  remove a person (owner)
 //             ?inviteId=…      revoke an unused invite (owner)
-const { requireUser, sendAuthError, HttpError } = require("../budget-auth");
+const { requireUser, sendAuthError, HttpError } = require("../app-auth");
 const { getSql, ensureTables } = require("../budget-db");
 const {
   HOUSEHOLD_NAME_MAX,
@@ -40,7 +40,7 @@ async function spendByMember(sql, householdId) {
   const windowStart = new Date(Date.UTC(year, month - 12, 1)).toISOString().slice(0, 10);
 
   const spend = await sql`
-    SELECT COALESCE(a.member_user_id, a.user_id) AS member_user_id,
+    SELECT CASE WHEN a.shared THEN NULL ELSE COALESCE(a.member_user_id, a.user_id) END AS member_user_id,
            SUM(ROUND(t.amount_cents * t.count_pct / 100.0))
              FILTER (WHERE t.posted_date >= ${monthStart})::int AS latest_cents,
            SUM(ROUND(t.amount_cents * t.count_pct / 100.0))::int AS window_cents
@@ -55,11 +55,28 @@ async function spendByMember(sql, householdId) {
   return { latestMonth, spend };
 }
 
+/** What each person spent: their own accounts plus an even share of the joint ones. */
+function perPerson(spend, members) {
+  const active = members.filter((m) => !m.removed_at).map((m) => m.user_id);
+  const joint = spend.find((s) => s.member_user_id === null);
+  const own = new Map(spend.filter((s) => s.member_user_id !== null).map((s) => [s.member_user_id, s]));
+  const ids = new Set([...own.keys(), ...(joint ? active : [])]);
+  return [...ids].map((userId) => {
+    const share = (cents) =>
+      joint && active.includes(userId) ? Math.round((cents || 0) / active.length) : 0;
+    return {
+      userId,
+      latestCents: (own.get(userId)?.latest_cents || 0) + share(joint?.latest_cents),
+      windowCents: (own.get(userId)?.window_cents || 0) + share(joint?.window_cents),
+    };
+  });
+}
+
 async function handleGet(sql, res, userId, household) {
   const [members, accounts, { latestMonth, spend }] = await Promise.all([
     listMembers(sql, household.id),
     sql`
-      SELECT id, label, bank, last4, member_user_id, user_id
+      SELECT id, label, bank, last4, kind, shared, member_user_id, user_id
         FROM budget_accounts
        WHERE household_id = ${household.id}
        ORDER BY label ASC
@@ -102,14 +119,12 @@ async function handleGet(sql, res, userId, household) {
       label: a.label,
       bank: a.bank,
       last4: a.last4,
+      kind: a.kind,
+      shared: a.shared,
       memberUserId: a.member_user_id || a.user_id,
     })),
     latestMonth,
-    spendByMember: spend.map((s) => ({
-      userId: s.member_user_id,
-      latestCents: s.latest_cents || 0,
-      windowCents: s.window_cents || 0,
-    })),
+    spendByMember: perPerson(spend, members),
   });
 }
 
@@ -156,7 +171,7 @@ async function handlePatch(sql, req, res, userId, household) {
     const raw = req.body.displayName;
     const displayName = raw == null ? null : String(raw).trim().slice(0, DISPLAY_NAME_MAX) || null;
     // Naming someone else is an owner-only courtesy so a shared ledger can
-    // read "Sarah" instead of a Clerk id before she's set her own name.
+    // read "Sarah" instead of an id before she's set her own name.
     const target = req.body?.memberUserId ? String(req.body.memberUserId) : userId;
     if (target !== userId && !household.isOwner) {
       return res.status(403).json({ error: "Only the household owner can rename other members." });

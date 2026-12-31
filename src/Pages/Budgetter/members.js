@@ -1,12 +1,11 @@
-// Shared display helpers for household members. Clerk user ids are the only
-// identity the budget database stores (no emails, ever), so a member who
-// hasn't been given a display name is shown as a short id fragment rather
-// than a raw `user_2abc…` string.
+// Shared helpers for household members. The household API sends ids and
+// display names only (emails stay in the user table), so a member without a
+// name is shown as a short id fragment rather than a raw id.
 
 /** Everyone still in the household, in join order. */
 export const activeMembers = (members = []) => members.filter((m) => !m.removedAt);
 
-/** "You" / "Sarah" / "Member 3f2a" — never a raw Clerk id. */
+/** "You" / "Sarah" / "Member 3f2a" — never a raw id. */
 export const memberLabel = (member, youUserId) => {
   if (!member) return "Someone";
   if (member.displayName) return member.displayName;
@@ -30,3 +29,17 @@ export const memberInitials = (label) => {
   if (words.length === 1) return words[0].slice(0, 2).toUpperCase();
   return `${words[0][0]}${words[words.length - 1][0]}`.toUpperCase();
 };
+
+/**
+ * Summary rows the way one person sees them: their own accounts in full plus
+ * an even share of joint ones (which carry no member). No person = everything.
+ * The server's version of the same rule is counted() in api/_lib/budget-ask.js.
+ */
+export const rowsFor = (rows, userId, memberCount) =>
+  !userId
+    ? rows
+    : rows.flatMap((r) => {
+        if (r.member_user_id === userId) return [r];
+        if (r.member_user_id !== null) return [];
+        return [{ ...r, spend_cents: Math.round(r.spend_cents / Math.max(1, memberCount)) }];
+      });

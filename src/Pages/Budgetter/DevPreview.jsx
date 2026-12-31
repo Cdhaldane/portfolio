@@ -1,17 +1,14 @@
-import { useCallback, useEffect, useState } from "react";
-import SpendingDashboard from "./Dashboard/SpendingDashboard";
-import AffordPanel from "./Afford/AffordPanel";
-import BudBackground from "./BudBackground";
-import "./Budgetter.css";
+import { useEffect } from "react";
+import { SessionContext } from "./session";
+import Budgetter from "./Budgetter";
 
 /*
  * /budgetter-preview — DEVELOPMENT ONLY (the route is mounted behind a
  * NODE_ENV check in App.js, so this chunk never ships to production).
  *
- * Renders the real SpendingDashboard against rich mock data, outside the
- * Clerk gate and without a database, so the design can be reviewed and
- * screenshotted in both themes without signing in. Mock data only — no
- * real financial information.
+ * The real page with a made-up session and a made-up server, so the design can
+ * be looked at in both themes without signing in and without a database.
+ * Nothing in here is anybody's real money.
  */
 
 const MONTHS = [
@@ -134,8 +131,8 @@ const MOCK_SUMMARY = {
     { id: 3, label: "Side projects", amount_cents: 25000, cadence: "monthly", start_month: "2025-08", end_month: null, member_user_id: YOU },
   ],
   accounts: [
-    { id: 1, label: "Amex Gold", bank: "amex", last_tx_date: "2026-07-17", tx_count: 412 },
-    { id: 2, label: "Triangle MC", bank: "triangle", last_tx_date: "2026-05-12", tx_count: 96 },
+    { id: 1, label: "Amex Gold", bank: "amex", kind: "card", shared: false, last4: "4321", last_tx_date: "2026-07-17", tx_count: 412 },
+    { id: 2, label: "Triangle MC", bank: "triangle", kind: "card", shared: false, last4: null, last_tx_date: "2026-05-12", tx_count: 96 },
   ],
   uncategorizedCount: 7,
 };
@@ -175,11 +172,130 @@ const MOCK_PLANS = [
   },
 ];
 
-const DevPreview = () => {
-  const [tab, setTab] = useState("dashboard");
+const HOUSEHOLD = {
+  configured: true,
+  household: { id: 1, name: "Preview household", role: "owner", isOwner: true },
+  you: { userId: YOU },
+  members: MOCK_MEMBERS,
+  invites: [],
+  accounts: MOCK_SUMMARY.accounts.map((a, i) => ({ ...a, memberUserId: i ? PARTNER : YOU })),
+  latestMonth: "2026-07",
+  spendByMember: [
+    { userId: YOU, latestCents: 121000, windowCents: 1300000 },
+    { userId: PARTNER, latestCents: 82000, windowCents: 900000 },
+  ],
+};
 
-  // ?theme=dark|light forces the theme — lets headless screenshot tooling
-  // capture both modes without touching localStorage.
+const ACCOUNTS = MOCK_SUMMARY.accounts.map((a, i) => ({
+  ...a,
+  member_user_id: i ? PARTNER : YOU,
+  first_date: "2025-08-02",
+  last_date: a.last_tx_date,
+}));
+
+const SAMPLES = {
+  Groceries: [["FRESHCO", 6423], ["FRESHCO", 8817], ["COSTCO", 14290], ["FARM BOY", 3170]],
+  Dining: [["MCDONALD'S", 1231], ["OSMOW'S", 2710], ["CORA", 5818], ["MOFER COFFEE", 1440]],
+  Shopping: [["AMZN MKTP CA", 1819], ["WINNERS", 2823], ["DOLLARAMA", 424]],
+  Bills: [["BELL CANADA", 8722], ["FREEDOM MOBILE", 3955]],
+  uncategorized: [["OCEANPAYMENT*SHOP", 18780], ["HTSP-* PETERBOROUGH", 122], ["SP UNION KINGDOM", 13100]],
+};
+
+const IMPORTS = [
+  { id: 11, account_id: 1, filename: "2026-07-17.pdf", rows: 39, first_date: "2026-06-18", last_date: "2026-07-17" },
+  { id: 10, account_id: 1, filename: "2026-06-17.pdf", rows: 31, first_date: "2026-05-18", last_date: "2026-06-17" },
+  { id: 9, account_id: 2, filename: "2026-05-04-Triangle.pdf", rows: 12, first_date: "2026-04-05", last_date: "2026-05-04" },
+];
+
+// A handful of plausible charges for whatever category and month was asked for.
+const transactions = (params) => {
+  const category = params.get("category") || "Groceries";
+  const month = params.get("month") || "2026-07";
+  return (SAMPLES[category] || [["SAMPLE CHARGE", 4200]]).map(([merchant, cents], i) => ({
+    id: i + 1,
+    posted_date: `${month}-${String(3 + i * 6).padStart(2, "0")}`,
+    merchant_clean: merchant,
+    amount_cents: cents,
+    category,
+    account_label: "Amex Gold",
+    account_shared: false,
+    member_user_id: YOU,
+    // Split and left-out rows, to see how both look.
+    count_pct: i === 1 ? 50 : i === 2 ? 0 : 100,
+  }));
+};
+
+const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+
+/** Answers like the server would; changes succeed and are forgotten. */
+export async function mockApi(path, { method = "GET", body } = {}) {
+  const ok = (data) => ({ res: { ok: true, status: 200 }, data: { configured: true, ok: true, ...data } });
+  const url = new URL(path, "http://preview");
+  const sent = body ? JSON.parse(body) : {};
+  switch (url.pathname.split("/").pop()) {
+    case "summary":
+      return ok(MOCK_SUMMARY);
+    case "plans":
+      return ok({ plans: MOCK_PLANS });
+    case "household":
+      return ok(HOUSEHOLD);
+    case "income":
+      return ok({ income: MOCK_SUMMARY.income });
+    case "recurring":
+      return ok({ recurring: MOCK_SUMMARY.recurring });
+    case "transactions":
+      return ok({ transactions: url.searchParams.get("offset") > 0 ? [] : transactions(url.searchParams) });
+    case "accounts":
+      return method === "POST"
+        ? ok({ account: { ...sent, id: 90, member_user_id: sent.memberUserId } })
+        : ok({ accounts: ACCOUNTS });
+    case "upload":
+      if (method === "GET") return ok({ imports: IMPORTS });
+      if (method === "DELETE") return ok({});
+      if (sent.commit) return ok({ batchId: 1, insertedCount: sent.rows.length, duplicateCount: 0 });
+      return ok({
+        newCount: sent.rows.length,
+        duplicateCount: 0,
+        rows: sent.rows.map((r, index) => ({
+          index,
+          postedDate: r.postedDate,
+          merchantClean: r.merchantRaw,
+          amountCents: r.amountCents,
+          category: index % 4 === 3 ? "uncategorized" : "Groceries",
+          countPct: 100,
+          reason: null,
+          guess: false,
+          lookalike: null,
+          otherSide: null,
+        })),
+      });
+    case "check":
+      await wait(900);
+      return ok({
+        review: {
+          account: { verdict: "right", suggestedId: null, why: "" },
+          changes: sent.rows.slice(3, 4).map(() => ({ index: 3, category: "Shopping", why: "an online shop" })),
+          problems: [],
+          summary: "Everything adds up. One row got a category.",
+        },
+      });
+    case "ask":
+      if (method === "GET") return ok({ monthCents: 14 });
+      await wait(900);
+      return ok({ answer: "This is the preview, so nobody looked anything up.\n\n- **Groceries**: $612.00\n- **Dining**: $465.00" });
+    default:
+      return ok({});
+  }
+}
+
+const SESSION = {
+  user: { id: YOU, name: "Preview", email: "preview@example.com" },
+  api: mockApi,
+  signOut: () => {},
+};
+
+const DevPreview = () => {
+  // ?theme=dark|light forces the theme without touching localStorage.
   useEffect(() => {
     const forced = new URLSearchParams(window.location.search).get("theme");
     if (forced === "dark" || forced === "light") {
@@ -187,91 +303,10 @@ const DevPreview = () => {
     }
   }, []);
 
-  const fetchJson = useCallback(async (path) => {
-    if (path.startsWith("/api/budget/summary")) {
-      return { res: { ok: true, status: 200 }, data: MOCK_SUMMARY };
-    }
-    if (path.startsWith("/api/budget/plans")) {
-      return { res: { ok: true, status: 200 }, data: { configured: true, plans: MOCK_PLANS } };
-    }
-    if (path.startsWith("/api/budget/transactions")) {
-      // Drill-down mock: a handful of plausible charges for the requested
-      // category/period.
-      const params = new URLSearchParams(path.split("?")[1] || "");
-      const category = params.get("category") || "uncategorized";
-      const month = params.get("month") || "2026-07";
-      const SAMPLES = {
-        Groceries: [["FRESHCO", 6423], ["FRESHCO", 8817], ["COSTCO", 14290], ["FARM BOY", 3170]],
-        Dining: [["MCDONALD'S", 1231], ["OSMOW'S", 2710], ["CORA", 5818], ["MOFER COFFEE", 1440]],
-        Shopping: [["AMZN MKTP CA", 1819], ["WINNERS", 2823], ["DOLLARAMA", 424]],
-        Bills: [["BELL CANADA", 8722], ["FREEDOM MOBILE", 3955]],
-        uncategorized: [["OCEANPAYMENT*SHOP", 18780], ["HTSP-* PETERBOROUGH", 122], ["SP UNION KINGDOM", 13100]],
-      };
-      const rows = (SAMPLES[category] || [["SAMPLE CHARGE", 4200]]).map(([m, cents], i) => ({
-        id: i + 1,
-        posted_date: `${month}-${String(3 + i * 6).padStart(2, "0")}`,
-        merchant_clean: m,
-        amount_cents: cents,
-        category,
-        account_label: "Amex Gold",
-        // Demo split/exclude states in the drill-down.
-        count_pct: i === 1 ? 50 : i === 2 ? 0 : 100,
-      }));
-      return { res: { ok: true, status: 200 }, data: { configured: true, transactions: rows } };
-    }
-    // Mutations succeed as no-ops; the preview is stateless by design.
-    return { res: { ok: true, status: 200 }, data: { ok: true } };
-  }, []);
-
   return (
-    <div className="bud">
-      <BudBackground />
-      <div className="bud-inner">
-        <header className="bud-head">
-          <p className="bud-kicker">Private / Budgetter · DESIGN PREVIEW (mock data)</p>
-          <h1 className="bud-title">Spending, watched.</h1>
-          <p className="bud-sub">
-            Signed in as <strong>preview@localhost</strong>.
-          </p>
-        </header>
-
-        {/* Only the two data-driven tabs are wired here — the rest are shown
-            for layout fidelity. */}
-        <nav className="bud-tabs" aria-label="Budgetter sections">
-          <button
-            type="button"
-            className={`bud-tab ${tab === "dashboard" ? "is-active" : ""}`}
-            onClick={() => setTab("dashboard")}
-          >
-            Dashboard
-          </button>
-          <button type="button" className="bud-tab">Upload</button>
-          <button type="button" className="bud-tab">Transactions</button>
-          <button type="button" className="bud-tab">Income & bills</button>
-          <button
-            type="button"
-            className={`bud-tab ${tab === "afford" ? "is-active" : ""}`}
-            onClick={() => setTab("afford")}
-          >
-            Afford
-          </button>
-        </nav>
-
-        {tab === "dashboard" ? (
-          <SpendingDashboard
-            refreshToken={0}
-            fetchJson={fetchJson}
-            onMutate={() => {}}
-            onOpenTransactions={() => {}}
-            shared
-            youUserId={YOU}
-            members={MOCK_MEMBERS}
-          />
-        ) : (
-          <AffordPanel refreshToken={0} fetchJson={fetchJson} onMutate={() => {}} />
-        )}
-      </div>
-    </div>
+    <SessionContext.Provider value={SESSION}>
+      <Budgetter />
+    </SessionContext.Provider>
   );
 };
 

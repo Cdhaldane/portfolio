@@ -1,9 +1,9 @@
 // Vercel serverless function — GET /api/budget/me
-// Smoke test for the Budgetter auth chain: verifies the Clerk session token
-// and the allowlist, then echoes who you are and which household you're in.
+// Smoke test for the Budgetter auth chain: checks the session cookie and the
+// person's access, then echoes who you are and which household you're in.
 // Every other /api/budget/* endpoint follows this exact shape: requireUser()
 // first, resolveHousehold() second, data third.
-const { requireUser, sendAuthError } = require("../budget-auth");
+const { requireUser, sendAuthError } = require("../app-auth");
 const { getSql, ensureTables } = require("../budget-db");
 const { resolveHousehold } = require("../budget-household");
 

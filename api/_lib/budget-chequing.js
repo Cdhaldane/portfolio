@@ -13,7 +13,7 @@
 //    the card's own statement. Counting the payment counts the same
 //    spending twice.
 // 2. **Internal transfers** ("Withdrawal Weekly deposit from Charlie" to a
-//    joint account, "MD Tfr to …6011", weekly investment contributions).
+//    joint account, "MD Tfr to …4321", weekly investment contributions).
 //    The money hasn't left the household — it's savings. A $500 weekly
 //    transfer would invent ~$2,200/month of spending that never happened,
 //    and wreck the savings rate at the same time.
@@ -64,6 +64,7 @@ const CHEQUING_RULES = [
   ["TFR FROM", "Transfers", 0, "moves money between your accounts"],
   ["TFR TO", "Transfers", 0, "moves money between your accounts"],
   ["OWN ACCOUNT", "Transfers", 0, "moves money between your accounts"],
+  ["INVESTMENT TANGERINE", "Transfers", 0, "moves money between your accounts"],
   ["AVISO FNCL", "Transfers", 0, "an investment contribution, not spending"],
   ["TFSA", "Transfers", 0, "an investment contribution, not spending"],
   ["RRSP", "Transfers", 0, "an investment contribution, not spending"],
@@ -83,6 +84,8 @@ const CHEQUING_RULES = [
   ["OVERDRAFT", "Fees", 100, "an account fee"],
   ["407 ETR", "Transport", 100, "road tolls"],
   ["NSLSC", "Bills", 100, "a student loan payment"],
+  ["PROPERTY TAXES", "Housing", 100, "property tax"],
+  ["UTILITY BILL PAYMENT", "Bills", 100, "a utility bill"],
 ];
 
 const escapeRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -104,6 +107,22 @@ function chequingTreatment(merchantClean) {
   for (const m of CHEQUING_MATCHERS) {
     if (m.re.test(clean)) {
       return { category: m.category, countPct: m.countPct, reason: m.reason, pattern: m.pattern };
+    }
+  }
+  return null;
+}
+
+/**
+ * An e-transfer that names somebody in this household ("e-Transfer - Debit
+ * Payee: Vanessa Tangerine") is money changing pockets, not spending.
+ */
+function memberTransfer(merchantClean, memberNames) {
+  const clean = String(merchantClean || "").toUpperCase();
+  if (!/\bE-?TRANSFER\b/.test(clean)) return null;
+  for (const name of memberNames) {
+    const word = String(name || "").trim().toUpperCase();
+    if (word.length >= 3 && new RegExp(`\\b${escapeRegex(word)}\\b`).test(clean)) {
+      return { category: "Transfers", countPct: 0, reason: `an e-transfer with ${name}`, pattern: word };
     }
   }
   return null;
@@ -231,9 +250,10 @@ function matchDeclaredBill(row, bills) {
  * `rows` are candidates carrying { postedDate, merchantClean, amountCents }.
  * Returns one entry per row, in the same order.
  */
-function chequingTreatments(rows, bills = []) {
+function chequingTreatments(rows, bills = [], memberNames = []) {
   return rows.map((row) => {
-    const treatment = chequingTreatment(row.merchantClean);
+    const treatment =
+      chequingTreatment(row.merchantClean) || memberTransfer(row.merchantClean, memberNames);
     if (treatment && treatment.countPct === 0) return { ...treatment, billMatch: null };
 
     const billMatch = matchDeclaredBill(row, bills);
@@ -254,6 +274,7 @@ module.exports = {
   CHEQUING_RULES,
   CHEQUING_MATCHERS,
   chequingTreatment,
+  memberTransfer,
   chequingTreatments,
   matchDeclaredBill,
   labelTokens,

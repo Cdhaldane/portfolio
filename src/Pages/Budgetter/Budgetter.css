@@ -23,11 +23,13 @@
     var(--paper);
   color: var(--ink);
   font-family: "Inter", system-ui, sans-serif;
-  padding: clamp(48px, 9vw, 96px) 24px 96px;
+  padding: clamp(20px, 5vw, 48px) clamp(16px, 4vw, 24px) 96px;
   /* Containment guard: a single overflowing child in any panel must never
      become whole-page horizontal scroll. Rows that mean to scroll (tabs,
-     charts, tables) own their overflow-x already. */
+     charts, tables) own their overflow-x already. `clip` where supported:
+     `hidden` makes this a scroll box, and nothing inside could be sticky. */
   overflow-x: hidden;
+  overflow-x: clip;
 }
 
 [data-theme="dark"] .bud {
@@ -88,32 +90,44 @@
   }
 }
 
+/* Tabs stay mounted and are hidden, and a panel's own display (flex, grid)
+   would otherwise win over the attribute and show it under every tab. */
+.bud [hidden] {
+  display: none !important;
+}
+
+.bud-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 40px;
+}
+
 /* ---- header ---- */
-.bud-kicker {
-  font-family: "IBM Plex Mono", monospace;
-  font-size: 0.72rem;
-  letter-spacing: 0.24em;
-  text-transform: uppercase;
-  color: var(--blue-deep);
-  margin: 0;
+.bud-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 20px;
+  margin-bottom: 14px;
 }
 
 .bud-title {
   font-family: "Space Grotesk", sans-serif;
   font-weight: 700;
-  font-size: clamp(2.2rem, 7vw, 3.4rem);
+  font-size: clamp(1.6rem, 5vw, 2rem);
   letter-spacing: -0.02em;
-  line-height: 1.02;
-  margin: 10px 0 12px;
-  text-wrap: balance;
+  line-height: 1.1;
+  margin: 0;
 }
 
-.bud-sub {
-  font-size: 1.02rem;
-  line-height: 1.6;
+.bud-who {
+  display: flex;
+  align-items: baseline;
+  gap: 14px;
+  margin: 0;
+  font-size: 0.9rem;
   color: var(--ink-soft);
-  margin: 0 0 32px;
-  /* Emails and household names are unbroken user strings. */
   overflow-wrap: anywhere;
 }
 
@@ -124,106 +138,13 @@
   word-break: break-all;
 }
 
-/* ---- API status card ---- */
-.bud-status {
-  display: flex;
-  align-items: baseline;
-  gap: 12px;
-  flex-wrap: wrap;
-  padding: 18px 20px;
-  margin-bottom: 40px;
-  background: var(--card);
-  border: 1px solid var(--line);
-  border-radius: 16px;
-  -webkit-backdrop-filter: blur(8px);
-  backdrop-filter: blur(8px);
-  box-shadow: 0 24px 60px -32px rgba(26, 26, 23, 0.3);
-  font-size: 0.95rem;
-  line-height: 1.6;
-  color: var(--ink-soft);
-}
-
-.bud-status p {
-  margin: 0;
-  /* 200px basis, not 260px: dot + gap + text must share the first line down
-     to ~320px viewports, or the dot strands alone above the message. */
-  flex: 1 1 200px;
-}
-
-.bud-status-dot {
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
-  background: var(--ink-soft);
-  align-self: center;
-  flex: none;
-}
-
-.bud-status--checking .bud-status-dot {
-  animation: bud-pulse 1.1s ease-in-out infinite;
-}
-
-.bud-status--ok .bud-status-dot {
-  background: var(--sage);
-  box-shadow: 0 0 0 4px rgba(111, 154, 94, 0.18);
-}
-
-.bud-status--denied .bud-status-dot,
-.bud-status--unauthenticated .bud-status-dot,
-.bud-status--unconfigured .bud-status-dot,
-.bud-status--offline .bud-status-dot {
-  background: var(--accent);
-  box-shadow: 0 0 0 4px rgba(255, 93, 59, 0.16);
-}
-
-@keyframes bud-pulse {
-  0%,
-  100% {
-    opacity: 0.35;
-  }
-  50% {
-    opacity: 1;
-  }
-}
-
-.bud-status--compact {
-  padding: 10px 16px;
-  margin-bottom: 24px;
-  font-size: 0.82rem;
-}
-
-.bud-status--compact p {
-  flex: none;
-  color: var(--ink-soft);
-}
-
-.bud-retry {
-  font-family: "IBM Plex Mono", monospace;
-  font-size: 0.75rem;
-  letter-spacing: 0.08em;
-  color: var(--blue-deep);
-  background: none;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  padding: 6px 14px;
-  cursor: pointer;
-  transition:
-    border-color 0.25s cubic-bezier(0.16, 1, 0.3, 1),
-    color 0.25s cubic-bezier(0.16, 1, 0.3, 1);
-}
-
-.bud-retry:hover {
-  border-color: var(--blue);
-  color: var(--blue);
-}
-
 /* ---- tabs ---- */
 .bud-tabs {
   display: flex;
   gap: 6px;
   margin-bottom: 24px;
   border-bottom: 1px solid var(--line);
-  /* Four tabs don't quite fit a phone — scroll the row, never the page. */
+  /* The tabs don't fit a phone — scroll the row, never the page. */
   overflow-x: auto;
   scrollbar-width: none;
 }
@@ -235,9 +156,6 @@
 .bud-tab {
   flex: none;
   white-space: nowrap;
-}
-
-.bud-tab {
   font-family: "Space Grotesk", sans-serif;
   font-weight: 600;
   font-size: 0.92rem;
@@ -268,24 +186,18 @@
 
 /* ---- sign out ---- */
 .bud-signout {
-  font-family: "IBM Plex Mono", monospace;
-  font-size: 0.78rem;
-  letter-spacing: 0.08em;
-  color: var(--ink-soft);
+  font: inherit;
+  color: inherit;
   background: none;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  padding: 8px 18px;
+  border: none;
+  padding: 8px 0;
+  text-decoration: underline;
+  text-underline-offset: 3px;
   cursor: pointer;
-  margin-top: 18px;
-  transition:
-    border-color 0.25s cubic-bezier(0.16, 1, 0.3, 1),
-    color 0.25s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .bud-signout:hover {
-  border-color: var(--accent);
-  color: var(--accent);
+  color: var(--ink);
 }
 
 /* iOS Safari zooms the whole page when a focused control's text is under
@@ -299,7 +211,6 @@
   .bud textarea {
     font-size: 16px;
   }
-  .bud-retry,
   .bud-signout {
     min-height: 40px;
   }
@@ -307,9 +218,6 @@
 
 @media (prefers-reduced-motion: reduce) {
   .bud-inner {
-    animation: none;
-  }
-  .bud-status--checking .bud-status-dot {
     animation: none;
   }
 }

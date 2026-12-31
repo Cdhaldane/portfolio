@@ -7,9 +7,14 @@
 // requireUser()-first shape; this file only routes. URLs are unchanged —
 // /api/budget/summary arrives here with req.query.action === "summary".
 const handlers = {
+  session: require("../_lib/handlers/session.js"),
+  password: require("../_lib/handlers/password.js"),
   me: require("../_lib/handlers/me.js"),
   accounts: require("../_lib/handlers/accounts.js"),
   upload: require("../_lib/handlers/upload.js"),
+  check: require("../_lib/handlers/check.js"),
+  read: require("../_lib/handlers/read.js"),
+  ask: require("../_lib/handlers/ask.js"),
   transactions: require("../_lib/handlers/transactions.js"),
   summary: require("../_lib/handlers/summary.js"),
   budgets: require("../_lib/handlers/budgets.js"),

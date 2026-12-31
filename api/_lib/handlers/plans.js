@@ -14,7 +14,7 @@
 //              startMonth? }
 //   PATCH  -> { id, ...any of the above }   partial update
 //   DELETE -> ?id=N
-const { requireUser, sendAuthError } = require("../budget-auth");
+const { requireUser, sendAuthError } = require("../app-auth");
 const { getSql, ensureTables } = require("../budget-db");
 const { resolveHousehold } = require("../budget-household");
 

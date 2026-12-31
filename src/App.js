@@ -49,7 +49,8 @@ const NotFound = lazy(() => import("./Pages/NotFound/NotFound"));
 const Guestbook = lazy(() => import("./Pages/Guestbook/Guestbook"));
 const Writing = lazy(() => import("./Pages/Writing/Writing"));
 const Post = lazy(() => import("./Pages/Writing/Post"));
-// Lazy so the Clerk SDK only loads for visitors who actually hit /budgetter.
+// Lazy: only visitors who actually hit /budgetter load it. It signs in with
+// our own user table, not Clerk.
 const BudgetGate = lazy(() => import("./Pages/Budgetter/BudgetGate"));
 const Budgetter = lazy(() => import("./Pages/Budgetter/Budgetter"));
 // Hidden game launcher (GALLOWS_HYMN.md §18.2). The game itself is a separate
@@ -57,7 +58,7 @@ const Budgetter = lazy(() => import("./Pages/Budgetter/Budgetter"));
 const GallowsHymn = lazy(() =>
   import("./Pages/GallowsHymn/GallowsHymnLauncher")
 );
-// Same lazy-Clerk pattern for the private /bowler league tracker.
+// Lazy so the Clerk SDK only loads for the private /bowler league tracker.
 const BowlerGate = lazy(() => import("./Pages/Bowler/BowlerGate"));
 const Bowler = lazy(() => import("./Pages/Bowler/Bowler"));
 const BowlerLane = lazy(() => import("./Pages/Bowler/LaneMode"));

@@ -1,5 +1,5 @@
-// Pure statement-PDF parsing — Canadian Tire / Triangle Mastercard, TD, and
-// American Express. Takes the *text lines* already extracted from the PDF
+// Pure statement-PDF parsing — Canadian Tire / Triangle Mastercard, TD,
+// American Express, Tangerine's credit card and Kawartha's bank accounts. Takes the *text lines* already extracted from the PDF
 // (see pdf-extract.js, kept separate so this stays unit-testable without
 // pdf.js) and returns the same {postedDate, merchantRaw, amountCents} rows
 // the CSV path produces. Verified against a real July 2026 Triangle
@@ -41,6 +41,26 @@ const PERIOD_RE = new RegExp(`for the period:?\\s*${PERIOD_SPAN}`, "i");
 const TD_PERIOD_RE = new RegExp(`statement period:?\\s*${PERIOD_SPAN}`, "i");
 const STATEMENT_DATE_RE = /statement date:?\s*([a-z]+)\s+(\d{1,2}),?\s*(\d{4})/i;
 
+const pad2 = (n) => String(n).padStart(2, "0");
+const isoDate = (year, month, day) => `${year}-${pad2(month)}-${pad2(day)}`;
+
+// ---- whose statement is this? ----
+//
+// Every parser also says which account the statement belongs to: bank, kind,
+// product ("Cobalt"), the last four of the number, and the name printed on
+// it. That is what lets a pile of files find their own accounts (see
+// Upload/match.js). All of it is optional: a missing piece only means the
+// match falls back to a weaker clue.
+const firstMatch = (texts, re) => {
+  for (const t of texts) {
+    const m = t.match(re);
+    if (m) return m;
+  }
+  return null;
+};
+// "5446 12XX XXXX 5678", "4520-XXXX-XXXX-5678"
+const MASKED_CARD_RE = /\b\d{4}[ -]?[\dX*]{4}[ -]?[X*]{4}[ -]?(\d{4})\b/i;
+
 const periodFromSpan = (m) => {
   const sm = MONTH_NUM[m[1].slice(0, 3).toLowerCase()];
   const em = MONTH_NUM[m[4].slice(0, 3).toLowerCase()];
@@ -48,6 +68,8 @@ const periodFromSpan = (m) => {
   return {
     startMonth: sm, startYear: Number(m[3]),
     endMonth: em, endYear: Number(m[6]),
+    startDate: isoDate(m[3], sm, m[2]),
+    endDate: isoDate(m[6], em, m[5]),
     label: `${m[1]} ${m[2]}, ${m[3]} – ${m[4]} ${m[5]}, ${m[6]}`,
   };
 };
@@ -66,15 +88,24 @@ const TX_START = new RegExp(
 );
 const AMOUNT_TAIL = new RegExp(`^(.*?)\\s*${AMOUNT_RE}$`, "i");
 
-// Exact-ish matches on purpose — see layout notes above.
+// Exact-ish matches on purpose — see layout notes above. A section that runs
+// over a page starts again there as "Purchases (continued)".
 const SECTION_STARTS = [
   [/^payments received\b/i, "payments"],
-  [/^purchases(\s*-\s*card\b.*)?$/i, "purchases"],
-  [/^interest charges$/i, "interest"],
-  [/^cash transactions$/i, "cash"],
-  [/^cash advances$/i, "cash"],
-  [/^fees$/i, "fees"],
+  [/^purchases(\s*-\s*card\b.*)?(\s*\(continued\))?$/i, "purchases"],
+  [/^interest charges(\s*\(continued\))?$/i, "interest"],
+  [/^cash (transactions|advances)(\s*\(continued\))?$/i, "cash"],
+  [/^fees(\s*\(continued\))?$/i, "fees"],
 ];
+
+// The info column can share a heading's line too ("Interest charges" + "of
+// Mastercard International Incorporated."), so the leftmost cell is tried on
+// its own. Not when a figure follows: that's a summary or rate table.
+const sectionStart = (text, cells) =>
+  SECTION_STARTS.find(
+    ([re]) =>
+      re.test(text) || (cells.length > 1 && re.test(cells[0]) && !/^[-$(\d]/.test(cells[1]))
+  );
 const SECTION_EXIT = /^(details of your|other details|ways to pay|information about|triangle rewards)/i;
 const TOTAL_RE = new RegExp(
   `^total\\s+(payments received|purchases|interest charges|cash transactions|cash advances|fees)\\b.*?${AMOUNT_RE}(?:\\s|$)`,
@@ -121,6 +152,8 @@ function parsePeriod(texts) {
       return {
         startMonth, startYear: em === 1 ? endYear - 1 : endYear,
         endMonth: em, endYear,
+        startDate: null, // only the end is printed, so the start isn't known
+        endDate: isoDate(endYear, em, m[2]),
         label: `statement dated ${m[1]} ${m[2]}, ${m[3]}`,
       };
     }
@@ -138,8 +171,6 @@ function yearFor(month, period) {
   if (period.startYear === period.endYear) return period.startYear;
   return month >= 7 ? period.startYear : period.endYear;
 }
-
-const pad2 = (n) => String(n).padStart(2, "0");
 
 function makeRow(monthName, dayStr, desc, amountToken, period) {
   const month = MONTH_NUM[monthName.slice(0, 3).toLowerCase()];
@@ -172,11 +203,12 @@ function makeRow(monthName, dayStr, desc, amountToken, period) {
 export function parseTriangleStatement(lines) {
   const norm = lines.map((l) =>
     typeof l === "string"
-      ? { text: cleanLine(l), first: cleanLine(l), firstX: null }
+      ? { text: cleanLine(l), first: cleanLine(l), firstX: null, cells: [] }
       : {
           text: cleanLine(l.text),
           first: cleanLine(l.segments?.[0]?.text ?? l.text),
           firstX: l.segments?.[0]?.x ?? null,
+          cells: (l.segments || []).map((s) => cleanLine(s.text)),
         }
   );
 
@@ -198,7 +230,7 @@ export function parseTriangleStatement(lines) {
   let openRow = null; // dates+description seen, amount expected on next line
   let tableX = null; // left edge of the transaction table, learned from rows
 
-  for (const { text, first, firstX } of norm) {
+  for (const { text, first, firstX, cells } of norm) {
     if (!text) continue;
 
     // The page's right-hand info column interleaves its own lines *between*
@@ -217,7 +249,7 @@ export function parseTriangleStatement(lines) {
       continue;
     }
 
-    const start = SECTION_STARTS.find(([re]) => re.test(text));
+    const start = sectionStart(text, cells);
     if (start) {
       section = start[1];
       lastRow = openRow = null;
@@ -320,7 +352,18 @@ export function parseTriangleStatement(lines) {
       ok: stated[key] === (sums[key] || 0),
     }));
 
-  return { ok: true, rows, period, checks, sections: sums };
+  return {
+    ok: true,
+    bank: "triangle",
+    kind: "card",
+    product: "Triangle Mastercard",
+    last4: firstMatch(norm.map((l) => l.text), MASKED_CARD_RE)?.[1] || null,
+    holder: null,
+    rows,
+    period,
+    checks,
+    sections: sums,
+  };
 }
 
 /**
@@ -499,7 +542,19 @@ export function parseTdStatement(lines) {
     });
   }
 
-  return { ok: true, rows, period, checks, sections: { purchases, payments } };
+  const texts = norm.map((l) => l.text);
+  return {
+    ok: true,
+    bank: "td",
+    kind: "card",
+    product: firstMatch(texts, /^td\s+(.{3,40}?)\s+(?:card|visa)\b/i)?.[1] || null,
+    last4: firstMatch(texts, MASKED_CARD_RE)?.[1] || null,
+    holder: null,
+    rows,
+    period,
+    checks,
+    sections: { purchases, payments },
+  };
 }
 
 // ---- Amex ----
@@ -523,6 +578,8 @@ export function parseTdStatement(lines) {
 //   (07/19/2026), which can't match the month-name row shape — and the
 //   "About Your …" / offers pages reset the section anyway.
 const AMEX_MARKER_RE = /american express|amex bank of canada/i;
+const AMEX_PRODUCT_RE =
+  /(?:american express|amex)\W+(?:\w+\W+){0,2}?(cobalt|gold|platinum|green|simplycash|aeroplan|marriott|scene)\b/i;
 const AMEX_PERIOD_RE = new RegExp(
   `${MONTH_RE}[a-z]*\\.?\\s+(\\d{1,2}),?\\s+(\\d{4})\\s+${MONTH_RE}[a-z]*\\.?\\s+(\\d{1,2}),?\\s+(\\d{4})`,
   "i"
@@ -633,10 +690,24 @@ export function parseAmexStatement(lines) {
       ok: stated[key] === (sums[key] || 0),
     }));
 
-  return { ok: true, rows, period, checks, sections: sums };
+  // "ALEX SAMPLE XXXX XXXXX4 84321 Jul 16, 2026 …": the person, then the
+  // number with only its last five digits showing.
+  const who = firstMatch(texts, /^(.*?)\s*X{4}\s+X{5}\d\s+\d(\d{4})\b/i);
+  return {
+    ok: true,
+    bank: "amex",
+    kind: "card",
+    product: firstMatch(texts, AMEX_PRODUCT_RE)?.[1] || null,
+    last4: who?.[2] || null,
+    holder: who?.[1] || null,
+    rows,
+    period,
+    checks,
+    sections: sums,
+  };
 }
 
-// ---- Kawartha Financial Services / Libro (chequing) ----
+// ---- Kawartha Financial Services / Libro (chequing, line of credit) ----
 //
 // The first *bank account* statement Budgetter parses, and it differs from
 // the three card statements in every way that matters:
@@ -649,7 +720,7 @@ export function parseAmexStatement(lines) {
 //   amount-shaped tokens: the transaction, then the balance after it.
 //   Debits print with a leading minus, credits bare.
 // - **Descriptions wrap onto up to three lines**, and the fragments are
-//   *not* uppercase ("from Charlie") — the card parsers' uppercase
+//   *not* uppercase ("from Alex") — the card parsers' uppercase
 //   continuation heuristic is useless here. Instead a continuation is
 //   simply any line inside the table with no leading date and no
 //   amount-shaped token, which is unambiguous on this layout.
@@ -671,32 +742,42 @@ export function parseAmexStatement(lines) {
 const KAWARTHA_MARKER_RE = /kawartha financial services|libro credit union/i;
 const KAWARTHA_BEGIN_RE = /period beginning\s+([a-z]+)\.?\s+(\d{1,2}),?\s*(\d{4})/i;
 const KAWARTHA_END_RE = /period ending\s+([a-z]+)\.?\s+(\d{1,2}),?\s*(\d{4})/i;
-// "Personal Breakfree ACCOUNT 127578306011 - CHARLIE" / "Class P NonReg
-// ACCOUNT 556320581777". The trailing cardholder name is optional.
+// "Personal Breakfree ACCOUNT 100000004321 - ALEX" / "Class P NonReg
+// ACCOUNT 300000008765". The trailing cardholder name is optional.
 const KAWARTHA_ACCOUNT_RE = /^(.*?)\baccount\s+(\d{6,})\b\s*(?:[-–]\s*(.*))?$/i;
 // A row starts with a month name and a day, with or without a space.
 const KAWARTHA_ROW_RE = new RegExp(`^${MONTH_RE}[a-z]*\\.?\\s*(\\d{1,2})\\b(.*)$`, "i");
 const KAWARTHA_TOTAL_RE = new RegExp(`^total\\s+(debits|credits)\\b[^\\d-]*${AMOUNT_RE}`, "i");
 const BALANCE_FORWARD_RE = /^balance forward\b/i;
+// The heading over each page's table. A description cut off by a page break
+// carries on right under it.
+const KAWARTHA_TABLE_HEAD_RE = /^interest\s+principal\b/i;
+// An ordinary account has a small overdraft; a line of credit is the same
+// statement with a big one. That limit is the only thing that tells them apart.
+const KAWARTHA_LIMIT_RE = /^authorized overdraft limit\D*?\$?([\d,]+\.\d{2})/i;
+const LINE_OF_CREDIT_CENTS = 500000;
+// "Eff. NOV 23 Withdrawal …": when the bank backdated a row. Not a name.
+const EFFECTIVE_DATE_RE = /^eff\.?\s+[a-z]{3}\.?\s*\d{1,2}\s+/i;
 const KAWARTHA_NO_ACTIVITY_RE = /there is no activity for this account/i;
 // Page furniture that can otherwise look like description text. "Total
 // debits/credits" is matched earlier for its value, but also listed here so
 // it always closes an open continuation.
 const KAWARTHA_SKIP_RE =
-  /^(date\s+description|interest\s+principal|member statement|account number|page[:\s]|if this statement|unauthorized|deposit account interest|interest rate summary|total\s+(debits|credits)\b|kawartha financial services is a division|for inquiries|for lost or stolen|deposit special|enjoy this limited|non-registered|minimum \$|see more rates)/i;
+  /^(date\s+description|interest\s+principal|member statement|account number|page[:\s]|if this statement|unauthorized|deposit account interest|interest rate summary|total\s+(debits|credits)\b|kawartha financial services$|kawartha financial services is a division|for inquiries|for lost or stolen|deposit special|enjoy this limited|non-registered|minimum \$|see more rates)/i;
 
 // Amounts always print cents, so requiring ".dd" keeps reference numbers
-// ("158160206011", "DX993119") out of the amount slot. Scanned globally
+// ("200000004321", "DX993119") out of the amount slot. Scanned globally
 // because a row line holds both the transaction and the balance.
-const KAWARTHA_AMOUNT_SCAN = new RegExp(`-?\\(?\\$?[\\d,]{1,10}\\.\\d{2}\\)?`, "g");
+// A balance below zero prints its minus AFTER the number ("4,941.49-").
+const KAWARTHA_AMOUNT_SCAN = new RegExp(`-?\\(?\\$?[\\d,]{1,10}\\.\\d{2}\\)?-?`, "g");
 
 /**
  * Bank reference codes are noise that changes every week and would bloat
  * merchant names — and, worse, put a 12-digit account number into storage.
  * Two shapes, two treatments:
  *
- * - a pure digit run of 7+ ("158160206011", "1187632") is an account or
- *   policy number -> masked to "(…6011)", which keeps the counterparty
+ * - a pure digit run of 7+ ("200000004321", "7654321") is an account or
+ *   policy number -> masked to "(…4321)", which keeps the counterparty
  *   identifiable while storing only the last four, the same minimization
  *   the app already applies to cards. The parentheses matter:
  *   cleanMerchant() strips a *trailing* digit run, and the closing bracket
@@ -754,16 +835,18 @@ function parseKawarthaPeriod(texts) {
     startYear: Number(begin[3]),
     endMonth: em,
     endYear: Number(end[3]),
+    startDate: isoDate(begin[3], sm, begin[2]),
+    endDate: isoDate(end[3], em, end[2]),
     label: `${begin[1]} ${begin[2]}, ${begin[3]} – ${end[1]} ${end[2]}, ${end[3]}`,
   };
 }
 
 /**
- * Parse a Kawartha Financial Services (Libro) chequing statement.
+ * Parse a Kawartha Financial Services (Libro) account statement.
  *
  * Same contract as the card parsers — {ok, rows, period, checks, sections} —
  * plus `chainMismatches` (rows whose stated balance disagrees with
- * previous + amount) and `kind: "chequing"`, which is what tells the upload
+ * previous + amount) and `kind` ("chequing" or "loc"), which tells the upload
  * flow to run the transfer / card-payment / declared-bill review instead of
  * importing every row as spending.
  *
@@ -790,11 +873,14 @@ export function parseKawarthaStatement(lines) {
   let current = null;
   let lastRow = null;
   let joins = 0;
+  let parked = null; // the last row of a page, whose description may go on
+  let limitCents = 0;
 
-  const openSection = (accountNumber, label) => {
+  const openSection = (accountNumber, label, holder) => {
     current = {
       accountNumber,
       label: label || "",
+      holder: holder || null,
       rows: [],
       openingCents: null,
       runningCents: null,
@@ -804,6 +890,7 @@ export function parseKawarthaStatement(lines) {
     };
     sections.push(current);
     lastRow = null;
+    parked = null;
   };
 
   for (const text of texts) {
@@ -813,19 +900,28 @@ export function parseKawarthaStatement(lines) {
     if (total) {
       stated[total[1].toLowerCase()] = parseAmountToCents(total[2]);
       lastRow = null;
+      parked = null;
       continue;
     }
+    const limit = text.match(KAWARTHA_LIMIT_RE);
+    if (limit) limitCents = Math.max(limitCents, parseAmountToCents(limit[1]) || 0);
 
     // Checked before the row shape so "Class P NonReg ACCOUNT …" can never
     // be read as a transaction (it can't be — no month-name date — but the
     // guard keeps the two matchers from ever competing).
     const heading = text.match(KAWARTHA_ACCOUNT_RE);
     if (heading && !KAWARTHA_ROW_RE.test(text)) {
-      openSection(heading[2], `${heading[1] || ""} ${heading[3] || ""}`.trim());
+      openSection(heading[2], `${heading[1] || ""} ${heading[3] || ""}`.trim(), heading[3]);
       continue;
     }
 
+    if (KAWARTHA_TABLE_HEAD_RE.test(text)) {
+      lastRow = parked;
+      parked = null;
+      continue;
+    }
     if (KAWARTHA_NO_ACTIVITY_RE.test(text) || KAWARTHA_SKIP_RE.test(text)) {
+      if (lastRow) parked = lastRow;
       lastRow = null;
       continue;
     }
@@ -837,9 +933,10 @@ export function parseKawarthaStatement(lines) {
 
     // A row needs a date AND at least one amount; a continuation fragment
     // has neither. That distinction is what makes wrapped lowercase
-    // descriptions ("from Charlie") safe to join here.
+    // descriptions ("from Alex") safe to join here.
     if (row && amounts.length) {
-      const desc = cleanLine(row[3].slice(0, amounts[0].index));
+      parked = null;
+      const desc = cleanLine(row[3].slice(0, amounts[0].index)).replace(EFFECTIVE_DATE_RE, "");
 
       if (amounts.length === 1) {
         // Only a balance on the line: "Aug07 Balance Forward 2,859.72".
@@ -937,6 +1034,7 @@ export function parseKawarthaStatement(lines) {
   if (withRows.length > 1) {
     return {
       ok: false,
+      final: true, // nobody else should have a go at it either
       error:
         `This statement covers ${withRows.length} accounts with activity (` +
         withRows.map((s) => `…${s.accountNumber.slice(-4)}`).join(", ") +
@@ -979,8 +1077,13 @@ export function parseKawarthaStatement(lines) {
 
   return {
     ok: true,
-    kind: "chequing",
+    kind: limitCents >= LINE_OF_CREDIT_CENTS ? "loc" : "chequing",
     bank: "kawartha",
+    product: null,
+    last4: account.accountNumber.slice(-4),
+    holder: account.holder,
+    // "… ACCOUNT 100000004321 - Household Account"
+    shared: /\b(household|joint)\b/i.test(account.label),
     rows: account.rows,
     period,
     checks,
@@ -993,24 +1096,188 @@ export function parseKawarthaStatement(lines) {
   };
 }
 
+// ---------------------------------------------------------------------------
+// Tangerine credit card. One table, with the page's info column to its right:
+//
+//   Transaction  Posted       Description            Category  Amount   Reward
+//                             COSTCO WHOLESALE W591
+//   15-Nov-2026  16-Nov-2026                         Grocery   $193.84  $0.97
+//                             PETERBOROUGH ON
+//   06-Nov-2026  06-Nov-2026  PAYMENT - THANK YOU    –        -$145.64  –
+//
+// A long description is centred on its dates, so its lines print above AND
+// below them. As many above as below: that is what tells where one row's text
+// ends and the next one's starts. Columns are found by their headings.
+const TANGERINE_CARD_RE = /\btangerine\b.*\bcredit card statement\b/i;
+const TANGERINE_PERIOD_RE =
+  /statement period:?\s*([a-z]{3})[a-z]*\.?\s+(\d{1,2}),?(?:\s*(\d{4}))?\s+to\s+([a-z]{3})[a-z]*\.?\s+(\d{1,2}),?\s*(\d{4})/i;
+const TANGERINE_DATES_RE = /^(\d{1,2})-([a-z]{3})-(\d{4})\s+\d{1,2}-[a-z]{3}-\d{4}\s*(.*)$/i;
+const TANGERINE_MONEY_RE = /-?\$[\d,]+\.\d{2}/;
+
+export function parseTangerineCardStatement(lines) {
+  const norm = lines.map((l) => {
+    const cells = (typeof l === "string" ? [{ x: 0, text: l }] : l.segments || [{ x: 0, text: l.text }]).map(
+      ({ x, text }) => ({ x, text: cleanLine(text) })
+    );
+    return { cells, text: cells.map((c) => c.text).join(" ") };
+  });
+  const texts = norm.map((l) => l.text);
+
+  const span = firstMatch(texts, TANGERINE_PERIOD_RE);
+  const startMonth = MONTH_NUM[span?.[1].toLowerCase()];
+  const endMonth = MONTH_NUM[span?.[4].toLowerCase()];
+  if (!startMonth || !endMonth) {
+    return { ok: false, error: "Couldn't find the statement period in this Tangerine PDF." };
+  }
+  const endYear = Number(span[6]);
+  // "Dec 3 to Jan 2, 2027": the first year isn't printed.
+  const startYear = Number(span[3]) || (startMonth > endMonth ? endYear - 1 : endYear);
+
+  // What the summary box says, by its first words.
+  const stated = (label) => {
+    for (const { cells } of norm) {
+      const at = cells.findIndex((c) => label.test(c.text));
+      const money = at >= 0 && `${cells[at].text} ${cells[at + 1]?.text || ""}`.match(TANGERINE_MONEY_RE);
+      if (money) return parseAmountToCents(money[0]);
+    }
+    return null;
+  };
+
+  const rows = [];
+  let columns = null; // { description, category, amount }: their left edges
+  let loose = []; // description lines waiting for their row
+  let open = null; // the last row, which may still be owed lines below its dates
+
+  // `loose` holds what is owed to the open row, then what sits above the next.
+  const settle = (isLast) => {
+    const below = open ? (isLast ? loose.length : Math.min(open.above, loose.length)) : 0;
+    if (open) open.row.merchantRaw = [...open.parts, ...loose.slice(0, below)].join(" ").trim();
+    const rest = loose.slice(below);
+    loose = [];
+    open = null;
+    return rest;
+  };
+
+  for (const { cells } of norm) {
+    const heading = (re) => cells.find((c) => re.test(c.text));
+    if (heading(/^transaction\b/i) && heading(/^description\b/i) && heading(/^amount\b/i)) {
+      settle(true); // the table goes on after a page break
+      const amount = heading(/^amount\b/i).x;
+      columns = {
+        description: heading(/^description\b/i).x,
+        category: heading(/^category\b/i)?.x ?? amount - 40,
+        amount,
+      };
+      continue;
+    }
+    if (!columns) continue;
+    if (/^new balance\b/i.test(cells[0].text)) {
+      settle(true);
+      columns = null;
+      continue;
+    }
+
+    const edge = columns;
+    const table = cells.filter((c) => c.x < edge.amount + 80); // the rest is the info column
+    if (!table.length) continue;
+    const dates = table[0].text.match(TANGERINE_DATES_RE) ||
+      (table[1] && `${table[0].text} ${table[1].text}`.match(TANGERINE_DATES_RE));
+    const described = table.filter(
+      (c) => c.x > edge.description - 10 && c.x < edge.category - 10 && !/^\d{1,2}-[a-z]{3}-\d{4}/i.test(c.text)
+    );
+    if (dates) {
+      const money = table
+        .filter((c) => c.x >= edge.category - 10)
+        .map((c) => c.text)
+        .join(" ")
+        .match(TANGERINE_MONEY_RE);
+      const month = MONTH_NUM[dates[2].toLowerCase()];
+      const above = settle(false);
+      if (!money || !month) continue;
+      const row = {
+        postedDate: isoDate(dates[3], month, dates[1]),
+        merchantRaw: "",
+        amountCents: parseAmountToCents(money[0]),
+      };
+      const sameLine = dates[4] || described.map((c) => c.text).join(" ");
+      open = { row, above: above.length, parts: [...above, sameLine].filter(Boolean) };
+      if (row.amountCents) rows.push(row);
+    } else if (described.length && described[0] === table[0]) {
+      loose.push(described.map((c) => c.text).join(" "));
+    }
+  }
+  settle(true);
+
+  // Interest and fees are in the summary box; on a statement that has them they
+  // are only added here when the balance proves the table left them out.
+  const opening = stated(/^previous balance\b/i);
+  const closing = stated(/^new balance\b/i);
+  const total = () => rows.reduce((sum, r) => sum + r.amountCents, 0);
+  const extras = [
+    ["INTEREST CHARGES", stated(/^interest charges/i)],
+    ["FEES", stated(/^fees\b/i)],
+  ].filter(([, cents]) => cents);
+  if (opening != null && closing != null && extras.length) {
+    const missing = closing - opening - total();
+    if (missing === extras.reduce((sum, [, cents]) => sum + cents, 0)) {
+      for (const [merchantRaw, amountCents] of extras) {
+        rows.push({ postedDate: isoDate(endYear, endMonth, span[5]), merchantRaw, amountCents });
+      }
+    }
+  }
+
+  if (!rows.length) {
+    return { ok: false, error: "Found the statement period but no transactions in this Tangerine PDF." };
+  }
+  for (const row of rows) row._preview = previewMerchant(row.merchantRaw);
+
+  return {
+    ok: true,
+    bank: "tangerine",
+    kind: "card",
+    product: firstMatch(texts, /tangerine\s+(\S.*?)\s+credit card statement/i)?.[1] || null,
+    last4: firstMatch(texts, /\b\d{4} [\dx*]{4} [x*]{4} (\d{4})\b/i)?.[1] || null,
+    holder: firstMatch(texts, /^new balance\s+[-–]\s+(\D+?)\s+-?\$/i)?.[1] || null,
+    rows,
+    period: {
+      startMonth, startYear, endMonth, endYear,
+      startDate: isoDate(startYear, startMonth, span[2]),
+      endDate: isoDate(endYear, endMonth, span[5]),
+      label: `${span[1]} ${span[2]}, ${startYear} – ${span[4]} ${span[5]}, ${endYear}`,
+    },
+    checks:
+      opening != null && closing != null
+        ? [{
+            key: "balance",
+            label: "New balance",
+            statedCents: closing,
+            parsedCents: opening + total(),
+            ok: opening + total() === closing,
+          }]
+        : [],
+    sections: {},
+  };
+}
+
 /**
  * Detect which bank produced a statement PDF and parse accordingly.
  * Triangle prints "For the period: … to …"; TD prints
- * "STATEMENT PERIOD: … to …"; Amex and Kawartha are recognized by their
- * brand text. Kawartha is tested FIRST: it is the one *bank account*
+ * "STATEMENT PERIOD: … to …"; the others are recognized by their brand
+ * text. Kawartha is tested FIRST: it is the one *bank account*
  * statement here, and misrouting it to a card parser would silently invert
  * every sign.
  */
 export function parseStatementPdf(lines) {
   const texts = lines.map((l) => cleanLine(typeof l === "string" ? l : l.text));
   if (texts.some((t) => KAWARTHA_MARKER_RE.test(t))) return parseKawarthaStatement(lines);
+  if (texts.some((t) => TANGERINE_CARD_RE.test(t))) return parseTangerineCardStatement(lines);
   if (texts.some((t) => PERIOD_RE.test(t))) return parseTriangleStatement(lines);
   if (texts.some((t) => TD_PERIOD_RE.test(t))) return parseTdStatement(lines);
   if (texts.some((t) => AMEX_MARKER_RE.test(t))) return parseAmexStatement(lines);
+  // `unknown` sends it to Claude to read instead (Upload/useImportQueue.js).
   return {
     ok: false,
-    error:
-      "Couldn't recognize this PDF — Amex, Canadian Tire (Triangle), TD and " +
-      "Kawartha / Libro statements are supported so far.",
+    unknown: true,
+    error: "This bank's layout isn't one Budgetter knows yet.",
   };
 }

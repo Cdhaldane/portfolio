@@ -9,6 +9,7 @@ import {
   parseTdStatement,
   parseAmexStatement,
   parseKawarthaStatement,
+  parseTangerineCardStatement,
   parseStatementPdf,
   maskReferences,
 } from "./pdf-parsers";
@@ -41,7 +42,7 @@ const STATEMENT_LINES = [
   "Total payments received -$585.47",
   "Purchases",
   "TRANSACTION DATE POSTING DATE TRANSACTION DESCRIPTION AMOUNT ($)",
-  "Purchases - Card #5446 12XX XXXX 1678",
+  "Purchases - Card #5446 12XX XXXX 5678",
   // info column merged onto the row's visual line (real pdf.js behaviour)
   {
     text: "Jun 06 Jun 08 COSTCO WHOLESALE W591 119.83 Billing errors: If you believe an error has been made",
@@ -73,7 +74,7 @@ const STATEMENT_LINES = [
   "PETERBOROUGH ON",
   "Jun 27 Jun 29 #298 SPORT CHEK PETERBOROUGH ON 47.45",
   "Jun 27 Jun 29 TACO BELL 6334 PETERBOROUGH ON 26.29",
-  "Total purchases for 5446 12XX XXXX 1678 $443.10",
+  "Total purchases for 5446 12XX XXXX 5678 $443.10",
   "Total purchases $443.10",
   "Interest charges",
   "TRANSACTION DATE POSTING DATE TRANSACTION DESCRIPTION AMOUNT ($)",
@@ -312,7 +313,7 @@ describe("parseAmexStatement", () => {
     "Statement of Account",
     "Page 1 / 8",
     "Prepared For Account Number Opening Date Closing Date",
-    "ALEX SAMPLE XXXX XXXXX4 81001 Jul 16, 2026 Aug 15, 2026",
+    "ALEX SAMPLE XXXX XXXXX4 84321 Jul 16, 2026 Aug 15, 2026",
     "ACCOUNT SUMMARY",
     "Previous Balance $1,065.63",
     "Less Payments $1,065.63",
@@ -351,7 +352,7 @@ describe("parseAmexStatement", () => {
     "Statement of Account",
     "Page 3 / 8",
     "Prepared For Account Number Opening Date Closing Date",
-    "ALEX SAMPLE XXXX XXXXX4 81001 Jul 16, 2026 Aug 15, 2026",
+    "ALEX SAMPLE XXXX XXXXX4 84321 Jul 16, 2026 Aug 15, 2026",
     "Your Transactions",
     "Transaction Date Posting Date Details Amount ($)",
     "Aug 3 Aug 4 AMZN MKTP CA*567JX5CB1 866-216-1072 25.98",
@@ -442,7 +443,7 @@ describe("parseAmexStatement", () => {
   it("assigns each side of a Dec→Jan statement its own year", () => {
     const wrap = parseAmexStatement([
       "American Express Cobalt Card",
-      "ALEX SAMPLE XXXX XXXXX4 81001 Dec 16, 2026 Jan 15, 2027",
+      "ALEX SAMPLE XXXX XXXXX4 84321 Dec 16, 2026 Jan 15, 2027",
       "New Transactions for ALEX SAMPLE",
       "Dec 20 Dec 21 FRESHCO #2927 PETERBORO PETERBOROUGH 50.00",
       "Jan 3 Jan 4 TIM HORTONS #4821 PETERBOROUGH 5.25",
@@ -460,7 +461,7 @@ describe("parseAmexStatement", () => {
 
   it("rejects an Amex-looking PDF with no readable rows", () => {
     const empty = parseAmexStatement([
-      "ALEX SAMPLE XXXX XXXXX4 81001 Jul 16, 2026 Aug 15, 2026",
+      "ALEX SAMPLE XXXX XXXXX4 84321 Jul 16, 2026 Aug 15, 2026",
       "New Payments",
       "Total of Payment Activity 0.00",
     ]);
@@ -493,7 +494,7 @@ describe("parseStatementPdf (bank detection)", () => {
   it("routes Amex statements by their brand text", () => {
     const r = parseStatementPdf([
       "Amex Bank of Canada",
-      "ALEX SAMPLE XXXX XXXXX4 81001 Jul 16, 2026 Aug 15, 2026",
+      "ALEX SAMPLE XXXX XXXXX4 84321 Jul 16, 2026 Aug 15, 2026",
       "New Transactions for ALEX SAMPLE",
       "Jul 19 Jul 20 IKEA BURLINGTON BURLINGTON 293.62",
       "Total of New Transactions for 293.62",
@@ -505,7 +506,7 @@ describe("parseStatementPdf (bank detection)", () => {
   it("rejects PDFs from unknown banks", () => {
     const r = parseStatementPdf(["Some Other Bank", "Jan 01 Jan 02 THING 5.00"]);
     expect(r.ok).toBe(false);
-    expect(r.error).toMatch(/recognize/i);
+    expect(r.unknown).toBe(true); // which is what sends it to Claude
   });
 });
 
@@ -522,7 +523,7 @@ describe("parseKawarthaStatement", () => {
       endMonth: 9,
       endYear: 2026,
     });
-    expect(result.accountLast4).toBe("6011");
+    expect(result.accountLast4).toBe("4321");
   });
 
   test("finds every transaction and no page furniture", () => {
@@ -565,19 +566,19 @@ describe("parseKawarthaStatement", () => {
     const weekly = result.rows.find((r) => r.merchantRaw.includes("Weekly deposit"));
     expect(weekly).toMatchObject({
       postedDate: "2026-08-07",
-      merchantRaw: "Withdrawal Weekly deposit from Charlie",
+      merchantRaw: "Withdrawal Weekly deposit from Alex",
       amountCents: 50000,
       _statementCents: -50000,
     });
     // A deposit becomes negative, so it drops out of every spend total the
     // same way a card credit does.
-    const payroll = result.rows.find((r) => r.merchantRaw.includes("NATIONAL SHUNT"));
+    const payroll = result.rows.find((r) => r.merchantRaw.includes("SAMPLE EMPLOYER"));
     expect(payroll).toMatchObject({ postedDate: "2026-08-12", amountCents: -99965 });
   });
 
   test("joins wrapped descriptions, including lowercase fragments", () => {
     const merchants = result.rows.map((r) => r.merchantRaw);
-    expect(merchants).toContain("Withdrawal Weekly deposit from Charlie");
+    expect(merchants).toContain("Withdrawal Weekly deposit from Alex");
     expect(merchants).toContain("Online Bill Payment Canadian Tire Mastercard");
     expect(merchants).toContain("Online Bill Payment Home Depot - Citi Cards");
     expect(merchants).toContain("Online Bill Payment 407 ETR");
@@ -587,8 +588,8 @@ describe("parseKawarthaStatement", () => {
   test("masks account numbers and drops per-transaction trace codes", () => {
     const merchants = result.rows.map((r) => r.merchantRaw);
     // 12-digit internal account number -> last four only.
-    expect(merchants).toContain("Deposit Transfer from (…6011)");
-    expect(merchants).toContain("Withdrawal MD Tfr to (…6011) CK");
+    expect(merchants).toContain("Deposit Transfer from (…4321)");
+    expect(merchants).toContain("Withdrawal MD Tfr to (…4321) CK");
     // Weekly-changing trace code dropped entirely, so the five AVISO rows
     // share one merchant name instead of five.
     expect(merchants.filter((m) => m === "External Withdrawal Miscellaneous Payments AVISO FNCL"))
@@ -603,7 +604,7 @@ describe("parseKawarthaStatement", () => {
     expect(result.rows.some((r) => r.merchantRaw.includes("Balance Forward"))).toBe(false);
     expect(result.rows[result.rows.length - 1]).toMatchObject({
       postedDate: "2026-09-04",
-      merchantRaw: "Deposit Transfer from (…6011)",
+      merchantRaw: "Deposit Transfer from (…4321)",
     });
   });
 
@@ -616,8 +617,8 @@ describe("parseKawarthaStatement", () => {
     const bad = parseKawarthaStatement(twoActive);
     expect(bad.ok).toBe(false);
     expect(bad.error).toMatch(/2 accounts with activity/);
-    expect(bad.error).toContain("…6011");
-    expect(bad.error).toContain("…1777");
+    expect(bad.error).toContain("…4321");
+    expect(bad.error).toContain("…8765");
   });
 
   test("a misread amount breaks the balance chain loudly", () => {
@@ -656,12 +657,231 @@ describe("parseKawarthaStatement", () => {
   });
 });
 
+describe("which account a statement belongs to", () => {
+  test("a chequing account names its number, holder and dates", () => {
+    const r = parseKawarthaStatement(KAWARTHA_LINES);
+    expect(r).toMatchObject({ bank: "kawartha", kind: "chequing", last4: "4321", holder: "ALEX", shared: false });
+    expect(r.period).toMatchObject({ startDate: "2026-08-07", endDate: "2026-09-06" });
+  });
+
+  test("a household account is joint", () => {
+    const lines = KAWARTHA_LINES.map((l) => l.replace("- ALEX", "- Household Account"));
+    expect(parseKawarthaStatement(lines).shared).toBe(true);
+  });
+
+  test("Amex names its product, cardholder and the end of its number", () => {
+    const r = parseStatementPdf([
+      "American Express Cobalt Card",
+      "ALEX SAMPLE XXXX XXXXX4 84321 Jul 16, 2026 Aug 15, 2026",
+      "New Transactions for ALEX SAMPLE",
+      "Jul 20 Jul 21 SOME SHOP 5.00",
+    ]);
+    expect(r).toMatchObject({ bank: "amex", kind: "card", product: "Cobalt", last4: "4321", holder: "ALEX SAMPLE" });
+  });
+
+  test("Triangle's masked number gives its last four", () => {
+    const r = parseStatementPdf([
+      "Account number: 5446 12XX XXXX 5678",
+      "For the period: June 5, 2026 to July 4, 2026",
+      "Purchases",
+      "Jun 06 Jun 08 SOME SHOP 5.00",
+    ]);
+    expect(r).toMatchObject({ bank: "triangle", last4: "5678" });
+  });
+});
+
+describe("a Kawartha line of credit", () => {
+  const LOC = [
+    "kawartha FINANCIAL SERVICES",
+    "Period Beginning Nov 07, 2026",
+    "Period Ending Dec 06, 2026",
+    "Personal CHQ ACCOUNT 400000005555",
+    "Date Description Debits/ Credits/ Balance",
+    "Interest Principal",
+    "Nov07 Balance Forward 1,000.00-",
+    "Nov12 Withdrawal Transfer to -250.00 1,250.00-",
+    "200000004321",
+    "Nov30 External Withdrawal Bill -90.92 1,340.92-",
+    "If this statement does not agree with your records, please contact our office.",
+    "Account Number: 400000005555",
+    "Page: 2 of 2",
+    "kawartha FINANCIAL SERVICES",
+    "Date Description Debits/ Credits/ Balance",
+    "Interest Principal",
+    "Payment Some Utility",
+    "Dec01 Eff. NOV 23 Deposit Payroll 400.00 940.92-",
+    "Total Debits -340.92",
+    "Total Credits 400.00",
+    "Authorized Overdraft Limit ........................ $23,000.00",
+    "Unauthorized Overdraft Interest Paid YTD ................ $0.00",
+  ];
+  const r = parseStatementPdf(LOC);
+
+  test("is told apart from chequing by its limit", () => {
+    expect(r).toMatchObject({ ok: true, kind: "loc", last4: "5555" });
+  });
+
+  test("balances below zero still prove every row", () => {
+    expect(r.openingCents).toBe(-100000);
+    expect(r.closingCents).toBe(-94092);
+    expect(r.chainMismatches).toEqual([]);
+    expect(r.checks.every((c) => c.ok)).toBe(true);
+  });
+
+  test("a description carries on over a page break", () => {
+    expect(r.rows[1].merchantRaw).toBe("External Withdrawal Bill Payment Some Utility");
+  });
+
+  test("a backdated row loses its date note, not its name", () => {
+    expect(r.rows[2].merchantRaw).toBe("Deposit Payroll");
+  });
+});
+
+describe("a Triangle section that is harder to spot", () => {
+  const row = (text) => ({ text, segments: [seg(text, 47)] });
+  const lines = (...body) => ["For the period: June 5, 2026 to July 4, 2026", ...body];
+
+  test("purchases go on after a page break", () => {
+    const { rows, checks } = parseTriangleStatement(
+      lines(
+        "Purchases - Card #5446 12XX XXXX 0000",
+        "Jun 06 Jun 08 FIRST SHOP 10.00",
+        "Information about your account",
+        "Purchases (continued)",
+        "Jun 09 Jun 10 SECOND SHOP 5.50",
+        "Total purchases $15.50"
+      )
+    );
+    expect(rows.map((r) => r.merchantRaw)).toEqual(["FIRST SHOP", "SECOND SHOP"]);
+    expect(checks[0].ok).toBe(true);
+  });
+
+  test("a heading that shares its line with the info column still counts", () => {
+    const { rows, checks } = parseTriangleStatement(
+      lines(
+        {
+          text: "Interest charges of Somebody International Incorporated.",
+          segments: [seg("Interest charges", 47), seg("of Somebody International Incorporated.", 383)],
+        },
+        row("Jul 04 Jul 04 INTEREST CHARGES 12.97"),
+        "Total interest charges $12.97"
+      )
+    );
+    expect(rows).toHaveLength(1);
+    expect(checks[0].ok).toBe(true);
+  });
+
+  test("a summary or rate line with the same name does not", () => {
+    const { rows } = parseTriangleStatement(
+      lines(
+        "Purchases",
+        row("Jun 06 Jun 08 SHOP 10.00"),
+        "Details of your interest charges",
+        { text: "Purchases 19.99%", segments: [seg("Purchases", 47), seg("19.99%", 200)] },
+        row("Jun 06 Jun 08 ITEMIZED AGAIN 10.00")
+      )
+    );
+    expect(rows).toHaveLength(1);
+  });
+});
+
+describe("parseTangerineCardStatement", () => {
+  const line = (...cells) => ({
+    text: cells.map(([, t]) => t).join(" "),
+    segments: cells.map(([x, t]) => seg(t, x)),
+  });
+  const HEAD = [
+    line([42, "Transaction"], [91, "Posted"], [140, "Description"], [259, "Category"], [300, "Amount Reward"]),
+    line([42, "Date"], [91, "Date"], [335, "Earned"]),
+  ];
+  const INFO = [397, "Interest rates"]; // the column to the right of the table
+  const statement = ({ period = "Nov 3 to Dec 2, 2026", interest = "$0.00", balance = "$107.50", body } = {}) => [
+    line([36, "Tangerine Money-Back Credit Card statement."]),
+    line([387, "Account number"], [500, "5360 xxxx xxxx 0042"]),
+    line([387, "Statement period"], [500, period]),
+    line([387, "Previous balance"], [546, "$50.00"]),
+    line([387, "Interest charges*"], [555, interest]),
+    line([36, "Furniture, Grocery and more. You earn 0.50%"], [387, "Fees"], [555, "$0.00"]),
+    line([36, "Rewards on all other purchases."], [387, "New balance"], [550, balance]),
+    ...HEAD,
+    ...(body || [
+      line([42, "26-Nov-2026 26-Nov-2026 PAYMENT - THANK YOU"], [269, "–"], [293, "-$50.00"], [342, "–"], INFO),
+      line([140, "BIG STORE W000"], [397, "Transaction Type"]),
+      line([42, "15-Nov-2026 16-Nov-2026"], [262, "Grocery"], [296, "$90.00 $1.80"]),
+      line([140, "SOMEWHERE ON"]),
+      line([397, "Purchases"], [502, "20.95%"], [566, "$0.00"]),
+      line([140, "A VERY LONG"]),
+      line([42, "12-Nov-2026 13-Nov-2026 NAME FOR"], [300, "$12.50"], [336, "$0.06"]),
+      line([140, "A SHOP"]),
+      line([42, "06-Nov-2026 06-Nov-2026 CAFE"], [300, "$5.00"]),
+    ]),
+    line([41, "New Balance – ROBIN Q SAMPLE"], [305, `${balance} $1.86`]),
+    line([140, "NOT A ROW"]),
+  ];
+
+  test("knows the bank, the card and the dates", () => {
+    expect(parseStatementPdf(statement())).toMatchObject({
+      ok: true,
+      bank: "tangerine",
+      kind: "card",
+      product: "Money-Back",
+      last4: "0042",
+      holder: "ROBIN Q SAMPLE",
+      period: { startDate: "2026-11-03", endDate: "2026-12-02" },
+    });
+  });
+
+  test("a name printed above and below its dates goes to the right row", () => {
+    const { rows, checks } = parseTangerineCardStatement(statement());
+    expect(rows.map((r) => [r.postedDate, r.merchantRaw, r.amountCents])).toEqual([
+      ["2026-11-26", "PAYMENT - THANK YOU", -5000],
+      ["2026-11-15", "BIG STORE W000 SOMEWHERE ON", 9000],
+      ["2026-11-12", "A VERY LONG NAME FOR A SHOP", 1250],
+      ["2026-11-06", "CAFE", 500],
+    ]);
+    expect(checks).toEqual([expect.objectContaining({ key: "balance", ok: true })]);
+  });
+
+  test("the table goes on over a page break", () => {
+    const body = [
+      line([140, "BIG STORE"]),
+      line([42, "15-Nov-2026 16-Nov-2026"], [296, "$50.00"]),
+      line([140, "SOMEWHERE ON"]),
+      line([540, "Page 2 of 4"]),
+      ...HEAD,
+      line([140, "OTHER STORE"]),
+      line([42, "12-Nov-2026 13-Nov-2026"], [296, "$7.50"]),
+      line([140, "ELSEWHERE ON"]),
+    ];
+    const { rows, checks } = parseTangerineCardStatement(statement({ body }));
+    expect(rows.map((r) => r.merchantRaw)).toEqual(["BIG STORE SOMEWHERE ON", "OTHER STORE ELSEWHERE ON"]);
+    expect(checks[0].ok).toBe(true);
+  });
+
+  test("a missed row shows up in the balance", () => {
+    expect(parseTangerineCardStatement(statement({ balance: "$120.00" })).checks[0].ok).toBe(false);
+  });
+
+  test("interest that is only in the summary is added when the balance proves it", () => {
+    const { rows, checks } = parseTangerineCardStatement(statement({ interest: "$2.50", balance: "$110.00" }));
+    expect(rows[rows.length - 1]).toMatchObject({ merchantRaw: "INTEREST CHARGES", amountCents: 250, postedDate: "2026-12-02" });
+    expect(checks[0].ok).toBe(true);
+    expect(parseTangerineCardStatement(statement({ interest: "$2.50" })).rows).toHaveLength(4); // already in the table
+  });
+
+  test("a statement over New Year starts in the old year", () => {
+    const start = (period) => parseStatementPdf(statement({ period })).period.startDate;
+    expect(start("Dec 3 to Jan 2, 2027")).toBe("2026-12-03");
+    expect(start("Dec 3, 2026 to Jan 2, 2027")).toBe("2026-12-03"); // written like TD's, still Tangerine
+  });
+});
+
 describe("maskReferences", () => {
   test("keeps short numbers that are part of a merchant name", () => {
     expect(maskReferences("Online Bill Payment 407 ETR")).toBe("Online Bill Payment 407 ETR");
-    expect(maskReferences("NSLSC 1187632")).toBe("NSLSC (…7632)");
+    expect(maskReferences("NSLSC 7654321")).toBe("NSLSC (…4321)");
     expect(maskReferences("AVISO FNCL DB567F0200000000020")).toBe("AVISO FNCL");
     expect(maskReferences("SERVICE LTD CPT DX993119")).toBe("SERVICE LTD CPT");
-    expect(maskReferences("158160206011 CK")).toBe("(…6011) CK");
+    expect(maskReferences("200000004321 CK")).toBe("(…4321) CK");
   });
 });

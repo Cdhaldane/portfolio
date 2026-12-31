@@ -411,6 +411,37 @@ function ensureTables(sql) {
           ON budget_plans (household_id)
       `;
 
+      // Added later, in one round trip.
+      //  - shared: a joint account. It belongs to the household rather than to
+      //    member_user_id, so per-person views split it evenly, the way
+      //    shared bills already are.
+      //  - period_* / checks_ok: which dates a statement covered and whether
+      //    its printed totals added up, so a missing month can be noticed.
+      //  - budget_ai_calls: what each question or check cost, in millionths
+      //    of a US dollar. Token counts only, never the text.
+      // (budget_accounts.kind also takes 'loc' now: a line of credit, which
+      // reads like a bank account that is usually below zero.)
+      await sql.transaction([
+        sql`ALTER TABLE budget_accounts ADD COLUMN IF NOT EXISTS shared BOOLEAN NOT NULL DEFAULT FALSE`,
+        sql`ALTER TABLE budget_upload_batches ADD COLUMN IF NOT EXISTS period_start DATE`,
+        sql`ALTER TABLE budget_upload_batches ADD COLUMN IF NOT EXISTS period_end DATE`,
+        sql`ALTER TABLE budget_upload_batches ADD COLUMN IF NOT EXISTS checks_ok BOOLEAN`,
+        sql`
+          CREATE TABLE IF NOT EXISTS budget_ai_calls (
+            id SERIAL PRIMARY KEY,
+            user_id TEXT NOT NULL,
+            household_id INTEGER NOT NULL REFERENCES budget_households(id) ON DELETE CASCADE,
+            kind TEXT NOT NULL,
+            input_tokens INTEGER NOT NULL DEFAULT 0,
+            output_tokens INTEGER NOT NULL DEFAULT 0,
+            cost_micros INTEGER NOT NULL DEFAULT 0,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+          )`,
+        sql`
+          CREATE INDEX IF NOT EXISTS budget_ai_calls_household_idx
+            ON budget_ai_calls (household_id, created_at)`,
+      ]);
+
       const versionRows = await sql`
         SELECT value FROM budget_meta WHERE key = 'schema_version'
       `;
@@ -434,7 +465,7 @@ function ensureTables(sql) {
  */
 async function accountForHousehold(sql, accountId, householdId) {
   const rows = await sql`
-    SELECT id, bank, label, kind FROM budget_accounts
+    SELECT id, bank, label, last4, kind, shared FROM budget_accounts
      WHERE id = ${accountId} AND household_id = ${householdId}
   `;
   return rows.length ? rows[0] : null;

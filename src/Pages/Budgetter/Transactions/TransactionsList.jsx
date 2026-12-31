@@ -7,8 +7,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { useAuth } from "@clerk/clerk-react";
-import { budgetFetch } from "../api";
+import { useApi } from "../session";
 import { CATEGORIES as CATEGORY_SUGGESTIONS } from "../categories";
 import { activeMembers, memberLabel, labelForUserId } from "../members";
 import Dropdown from "../Dropdown";
@@ -56,7 +55,7 @@ const csvCell = (value) => {
  * and a per-member filter appears; solo households never see either.
  */
 const TransactionsList = forwardRef(({ onMutate, members, youUserId }, ref) => {
-  const { getToken } = useAuth();
+  const api = useApi();
   const [rows, setRows] = useState([]);
   const [configured, setConfigured] = useState(true);
   const [loading, setLoading] = useState(true);
@@ -111,9 +110,7 @@ const TransactionsList = forwardRef(({ onMutate, members, youUserId }, ref) => {
       if (fc) params.set("category", fc);
       if (fa) params.set("addedBy", fa);
       if (fo) params.set("cardOf", fo);
-      const { res, data } = await budgetFetch(
-        getToken,
-        `/api/budget/transactions?${params}`
+      const { res, data } = await api(`/api/budget/transactions?${params}`
       );
       if (seq !== loadSeq.current) return; // superseded by a newer request
       setLoading(false);
@@ -129,7 +126,7 @@ const TransactionsList = forwardRef(({ onMutate, members, youUserId }, ref) => {
       setRows((prev) => (offset === 0 ? data.transactions : [...prev, ...data.transactions]));
       setHasMore(data.transactions.length === PAGE_SIZE);
     },
-    [getToken]
+    [api]
   );
 
   // Initial load + debounced reload when filters change. effectiveWho also
@@ -163,7 +160,7 @@ const TransactionsList = forwardRef(({ onMutate, members, youUserId }, ref) => {
       if (category) params.set("category", category);
       if (addedBy) params.set("addedBy", addedBy);
       if (cardOf) params.set("cardOf", cardOf);
-      const { res, data } = await budgetFetch(getToken, `/api/budget/transactions?${params}`);
+      const { res, data } = await api(`/api/budget/transactions?${params}`);
       if (!res.ok || !data) break;
       all.push(...data.transactions);
       if (data.transactions.length < EXPORT_PAGE) break;
@@ -208,7 +205,7 @@ const TransactionsList = forwardRef(({ onMutate, members, youUserId }, ref) => {
 
   const savePct = async (id, pct) => {
     setSplitSaving(true);
-    const { res, data } = await budgetFetch(getToken, "/api/budget/transactions", {
+    const { res, data } = await api("/api/budget/transactions", {
       method: "PATCH",
       body: JSON.stringify({ id, countPct: pct }),
     });
@@ -226,7 +223,7 @@ const TransactionsList = forwardRef(({ onMutate, members, youUserId }, ref) => {
     const newCategory = editValue.trim();
     if (!newCategory) return;
     setSaving(true);
-    const { res, data } = await budgetFetch(getToken, "/api/budget/transactions", {
+    const { res, data } = await api("/api/budget/transactions", {
       method: "PATCH",
       body: JSON.stringify({ id, category: newCategory, applyToFuture: editApplyFuture }),
     });
@@ -279,19 +276,19 @@ const TransactionsList = forwardRef(({ onMutate, members, youUserId }, ref) => {
         {shared && (
           <Dropdown
             variant="pill"
-            ariaLabel="Filter by whose card, or by who added it"
+            ariaLabel="Filter by whose account, or by who added it"
             value={effectiveWho}
             onChange={(v) => setWho(v)}
             groups={[
               { label: "", options: [{ value: "", label: "Everything" }] },
               {
-                label: "Whose card",
+                label: "Whose account",
                 options: memberList.map((m) => ({
                   value: `card:${m.userId}`,
                   label:
                     m.userId === youUserId
-                      ? "Your cards"
-                      : `${memberLabel(m, youUserId)}'s cards`,
+                      ? "Your accounts"
+                      : `${memberLabel(m, youUserId)}'s accounts`,
                 })),
               },
               {

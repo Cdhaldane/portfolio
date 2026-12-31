@@ -3,8 +3,9 @@
 //
 // Security shape: the plaintext code is shown to the inviter exactly once and
 // only its sha256 is stored, so a leaked database row can't be redeemed. The
-// code alone is never sufficient anyway — the redeemer still has to hold a
-// Clerk session AND be on BUDGET_ALLOWED_USER_IDS, which is the real gate.
+// code alone is never sufficient anyway — the redeemer still has to be signed
+// in as somebody in app_users with Budgetter access, which is the real gate.
+// (app-auth.js reuses the same code shape for its emailed password codes.)
 const crypto = require("crypto");
 
 // Crockford-flavoured alphabet: no I, L, O, U, 0 or 1, so a code read out

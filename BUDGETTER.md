@@ -1,7 +1,7 @@
 # Budgetter — Project Goals & Architecture
 
-> A private spending tracker at `/budgetter`: upload credit-card statements,
-> see where the money goes, keep fixed monthly bills in the same picture, and
+> A private spending tracker at `/budgetter`: drop in card and bank statements,
+> have Claude check them, ask questions about them, see where the money goes, keep fixed monthly bills in the same picture, and
 > stay under self-set budgets. Shared per **household**, so a couple works
 > from one set of numbers. Invite-only (~5 people), security-first, and —
 > because it lives on a portfolio site — built to the same visual bar as the
@@ -36,21 +36,21 @@ What that implies:
 ## 2. Who it's for
 
 The owner plus at most a handful of invited people. This is load-bearing:
-sign-ups are **disabled** in Clerk, accounts are created by hand, and a
-fail-closed env allowlist (`BUDGET_ALLOWED_USER_IDS`) means even a Clerk
-misconfiguration admits no one. There is deliberately no self-serve anything.
+there is no sign-up. People are added by hand (`node scripts/app-users.js add
+<email> "<Name>"`) and choose their own password with a code sent to their
+email. There is deliberately no self-serve anything.
 
 **Households.** Money is rarely a solo activity, so the unit of ownership is
 a *household*, not a person: one shared ledger with one or more members, all
 of whom can read and write everything in it. Two people in a household see
 identical numbers — there is no per-member private view, by design.
 
-Joining is deliberately two-locked. Being allowlisted gets you *into
+Joining is deliberately two-locked. A sign-in gets you *into
 Budgetter* (with your own empty household); an **invite code** minted by a
 household owner is what gets you into *their* household. Codes are single
 use, expire in 7 days, and are stored only as a sha256 hash — the plaintext
-is shown to the inviter once and can never be looked up again. Nobody has to
-copy Clerk user ids around, and a leaked database row is not redeemable.
+is shown to the inviter once and can never be looked up again. A leaked
+database row is not redeemable.
 
 A join never merges or discards data: if the joiner's own household already
 holds transactions, cards, bills, income, budgets or saved purchase plans,
@@ -64,24 +64,31 @@ The React route is cosmetic; **the API is the security boundary.**
 
 | Layer | Mechanism |
 |---|---|
-| Identity | Clerk session JWT, verified server-side (`@clerk/backend.verifyToken`) with `authorizedParties` pinned to this site's origins |
-| Authorization | Fail-closed user-id allowlist checked in `requireUser()` — empty list = nobody |
+| Identity | Our own `app_users` table (`api/_lib/app-auth.js`). Passwords are scrypt hashes. A session is a random token in an HttpOnly, SameSite=Lax cookie; the database keeps only its SHA-256. Writes must come from this site's own origin |
+| Password codes | 8 characters, 30 minutes, single use, stored hashed, sent by email. Asking for one never says whether the address exists. Sign-ins and codes are rate limited (`app_rate`) |
+| Authorization | `app_users.apps` names the tools a person may open, checked in `requireUser()`; empty = none. `disabled_at` shuts somebody out at once |
 | Tenancy | Every table carries `household_id`; every query filters by the household `resolveHousehold()` derives from the verified caller. A caller can never name a household — no request field is ever used as a tenancy key |
 | Attribution | `user_id` survives on every table as "which member created this row" (never a filter). Departed members keep resolving to a name |
-| Invites | Single-use, 7-day, sha256-hashed codes; owner-only to mint or revoke, capped at 5 live at once. Redeeming still requires a verified, allowlisted session |
+| Invites | Single-use, 7-day, sha256-hashed codes; owner-only to mint or revoke, capped at 5 live at once. Redeeming still requires a session |
 | Data minimization | Only date / merchant / amount / last-4 are stored. Full card numbers are actively rejected (PAN-shaped input refused); raw statement files are parsed in the browser and never uploaded |
-| Ingest hygiene | Server re-validates every row (dates, integer cents, length caps); `merchant_clean`, `category`, `dedup_hash` are always derived server-side, never trusted from the client |
+| What Claude sees | Rows (date, merchant, amount), account labels, first names, declared bills. Never an email, an address or a full number. See "Claude" below |
+| Ingest hygiene | Server re-validates every row (dates, integer cents, length caps); `merchant_clean`, `dedup_hash` are always derived server-side; a `category` is only taken if it is on the app's own list |
 | Discoverability | `noindex,nofollow`, `robots.txt` disallow, unlinked from all public nav |
 
 Secrets live in `.env.local` (dev) and Vercel env vars (prod):
-`CLERK_SECRET_KEY`, `BUDGET_ALLOWED_USER_IDS`, `POSTGRES_URL`,
-`REACT_APP_CLERK_PUBLISHABLE_KEY` (public by design).
+`POSTGRES_URL`, `ANTHROPIC_API_KEY`, `SMTP_*`. The other private tools (Bowler,
+Garage, Pantry, Acta, Top 5) still sign in with Clerk through
+`api/_lib/budget-auth.js`; Budgetter no longer loads it. The first people were
+copied over with their Clerk ids unchanged, which is why `user_id` still looks
+like `user_…` on old rows.
 
 ## 4. Architecture
 
 - **Frontend:** CRA SPA. `/budgetter` is a lazy chunk behind `BudgetGate`
-  (Clerk `<SignIn>`, theme-aware). Six tabs — Dashboard, Upload,
-  Transactions, Monthly, Afford, Household — all kept mounted with
+  (own sign-in form). Seven tabs — Dashboard, Upload, Ask, Transactions,
+  Income & bills, Afford, Household — **each showing only its own panel**, all
+  kept mounted (toggled with `hidden`; `.bud [hidden]` is `!important` because
+  a panel's own `display` once showed it under every tab) with
   bidirectional refresh wiring (imports and category edits refresh the
   dashboard; dashboard mutations refresh the list; the Afford planner pushing
   a purchase into Monthly payments refreshes both the dashboard and the
@@ -92,16 +99,19 @@ Secrets live in `.env.local` (dev) and Vercel env vars (prod):
   of truth.
 - **API:** ONE Vercel serverless function — `api/budget/[action].js` — that
   dispatches to per-route handlers in `api/_lib/handlers/` (Hobby plan caps
-  deployments at 12 functions and counts files, so the twelve budget routes
+  deployments at 12 functions and counts files, so all the budget routes
   share a single dynamic function; URLs are unchanged). Handlers share
-  `api/_lib/budget-auth.js` (auth), `budget-household.js` (tenancy: resolve /
+  `api/_lib/app-auth.js` (auth), `budget-household.js` (tenancy: resolve /
   invite / join / remove), `budget-invite.js` (pure code minting + hashing),
   `budget-db.js` (Neon client + schema), `budget-normalize.js`
-  (validation/cleanup/categorization — pure). The pure modules are unit-tested
+  (validation/cleanup/categorization — pure), `budget-import.js` (what an
+  upload would do, shared by the preview, the save and Claude's check),
+  `budget-claude.js` (every call to Claude) and `budget-ask.js` (the lookups
+  behind the Ask tab). The pure modules are unit-tested
   via `npm run test:api` (node's built-in runner — CRA's jest only collects
   tests under `src/`). New budget endpoints = new handler file + one line in
   the dispatcher map, NOT a new file directly under `api/`.
-- **Handler shape:** `requireUser()` (identity + allowlist, no DB) →
+- **Handler shape:** `requireUser()` (identity + allowed tool) →
   `getSql()` → `ensureTables()` → `resolveHousehold()` → data. Auth stays
   first so an unauthenticated caller learns nothing about server config.
   ⚠️ In a handler that delegates to sub-functions, `await` them inside the
@@ -125,9 +135,11 @@ budget_household_members  household_id, user_id, role, display_name,
 budget_household_invites  household_id, code_hash UNIQUE, label, created_by,
                        expires_at, redeemed_by, redeemed_at
 budget_accounts        bank, label, last4, member_user_id (whose card),
-                       kind ('card' | 'chequing' — immutable after
-                       creation; decides how uploads are interpreted)
-budget_upload_batches  account_id, filename, row/inserted/duplicate/rejected counts
+                       kind ('card' | 'chequing' | 'loc' — immutable after
+                       creation; decides how uploads are interpreted),
+                       shared (a joint account: split evenly per person)
+budget_upload_batches  account_id, filename, row/inserted/duplicate/rejected counts,
+                       period_start, period_end, checks_ok
 budget_transactions    account_id, batch_id, posted_date,
                        merchant_raw, merchant_clean, amount_cents,
                        category, dedup_hash  UNIQUE(household_id, dedup_hash)
@@ -145,6 +157,8 @@ budget_plans           label, price_cents, tax_bps, down_cents,
                        trade_in_cents, apr_bps, term_months,
                        insurance_cents, fuel_cents, maintenance_cents,
                        start_month        (Afford tab purchase scenarios)
+budget_ai_calls        kind, tokens, cost_micros   (what Claude cost; no text)
+app_users, app_user_sessions, app_user_codes, app_rate   (sign-in, see §3)
 ```
 
 ⚠️ **`budget_plans` stores INPUTS ONLY** — rates as basis points (690 =
@@ -161,9 +175,9 @@ because the version-gated migration never runs again on an existing database.
 recurring, income) is *ownership* — whose card, whose bill, whose paycheque —
 and drives every per-person number; `user_id` is *who typed it in*
 (attribution). One member can import and enter everything and the per-person
-split still comes out right. Don't conflate them. Recurring is the one place
-NULL ownership means something: a shared household bill, split evenly in
-per-person math.
+split still comes out right. Don't conflate them. Two things have no single
+owner and are split evenly in per-person math: a bill with NULL ownership, and
+a `shared` (joint) account, whose summary rows carry `member_user_id: null`.
 
 ⚠️ **Hash scope invariant:** `dedup_hash` is salted with the household
 **owner's** user id (`household.hashScope`), never the caller's. For every
@@ -214,30 +228,60 @@ lands exactly `REMINDER_DAYS_AHEAD` days out (month-end clamped) are grouped
 per household and sent to **every current member** — one email each, one
 recipient per message so nobody's address is disclosed to the others — via
 the same Brevo SMTP the contact form uses; recipient addresses come from
-Clerk at send time, the budget DB never stores emails. Daily run + exact-day
+`app_users`. Daily run + exact-day
 match = idempotent without a sent-log. `?dryRun=1` previews without sending.
 
 ### Ingest pipeline
 
-browser: parse CSV (papaparse) → detect/confirm column mapping → normalize
-rows → **dry-run** (server previews new/duplicate/rejected counts) → user
-confirms → **commit** (strict `commit === true`).
-PDF statements (Canadian Tire / Triangle, which offers no CSV; also Amex,
-TD and Kawartha / Libro) take a parallel client-side path: pdf.js (lazy
-chunk) extracts text lines → `pdf-parsers.js` state machine finds the
-transaction tables, infers years from the statement period, and cross-checks
-parsed sums against the statement's own printed "Total …" lines → user
-reviews the extracted rows → same dry-run/commit. The raw PDF never leaves
-the browser either.
+Drop any number of files on the Upload tab. Each one goes its own way
+(`Upload/useImportQueue.js`; the rules are in `queue.js` and `match.js`):
 
-A **chequing** account inserts one more step between dry-run and commit: the
-dry-run returns a per-row *treatment* (keyed by the row's index in the
-submitted array) and the review table lets the user confirm or flip each one
-before committing. See "Chequing imports".
+1. **Read, in the browser.** pdf.js (lazy chunk) → `pdf-parsers.js` (Amex,
+   Canadian Tire / Triangle, TD, Tangerine's card, Kawartha / Libro), checked
+   against the statement's own printed totals. A layout no parser knows goes to
+   Claude as text lines with numbers masked and addresses dropped
+   (`/api/budget/read`), and is checked against its own balances the same way.
+   A CSV is read by its headings; only one without them asks which column is
+   which. The file itself never leaves the browser.
+2. **Find its account** (`match.js`): the last four digits, else the product
+   name, else the only account of that bank and type. A joint statement never
+   lands in a personal account. No match drafts a new account, added on import.
+3. **Dry run** (`/api/budget/upload`): what is new, what is already there,
+   lookalikes under another name, and `copyOf`: the same statement already
+   saved in another account, which stops the import until you say so.
+4. **Claude checks it** (`/api/budget/check`): right account, right
+   categories, what shouldn't count as spending, anything odd. A doubt about
+   the account also stops the import. If Claude can't be reached the file can
+   still be imported, and says it wasn't checked.
+5. **One button** saves everything that's ready. Undo is beside each file, and
+   every earlier import can be taken back under "So far".
+
 Server: re-validate → clean merchant → occurrence-aware dedup hash (the Nth
 identical same-day tuple is a *real* repeat purchase, not a duplicate) →
-user rules then default rules (longest-pattern-first, word-boundary matching
-for defaults) → single-transaction bulk insert with `ON CONFLICT DO NOTHING`.
+user rules, default rules, then how this merchant was filed before
+(longest-pattern-first, word-boundary matching for defaults) →
+single-transaction bulk insert with `ON CONFLICT DO NOTHING`.
+
+### Claude
+
+Every call goes through `budget-claude.js`: `claude-sonnet-5-6` (or
+`BUDGET_MODEL`), with the API's own fallback model when it declines a request.
+It never writes to the database: suggestions come back as data, are checked
+against the rows and lists they refer to, and are saved only by an import.
+
+| Where | What it does | Measured cost (US) |
+|---|---|---|
+| Upload check | one statement | about 1 cent |
+| Unknown layout | text lines → rows | 1.5 to 2.5 cents |
+| Ask tab | answers with lookups | 1 to 4 cents |
+| "Sort them" | merchants the rules don't know | under a cent |
+
+In **Ask**, Claude does no arithmetic. It calls `find_spending`,
+`month_summary` and `find_problems` (`budget-ask.js`, pure functions over the
+household's rows), and the totals come from there. Those rules exist twice,
+here and on the dashboard; `rules-match-server.test.js` holds them together.
+Conversations are not stored. Daily limits per household: 100 checks, 150
+questions.
 
 ⚠️ **Invariant:** `dedup_hash` includes `merchant_clean`. Changing
 `cleanMerchant()` re-keys affected rows and can double-import on overlapping
@@ -247,17 +291,17 @@ re-uploads. Change it only deliberately.
 
 A card statement is almost all spending — import every row and the dashboard
 is right. A **bank account statement is not**, and treating one like a card
-actively corrupts the numbers. On the real August 2026 Kawartha statement
-this was built against, **$4,894.85 left the account and only $239.90 of it
-was spending.** The rest:
+actively corrupts the numbers. On the kind of statement this was built for, only
+about a twentieth of what leaves the account is spending. The rest (examples
+with made-up amounts):
 
 | Row | Why it isn't spending |
 |---|---|
-| `Online Bill Payment Canadian Tire Mastercard` −$1,105.70 | Pays a card whose charges are **already imported** from its own statement. Counting it counts that spending twice. |
-| `Withdrawal Weekly deposit from Charlie` −$500 ×5 | Transfer to the household's joint chequing account. ~$2,500/mo of invented spending, and a wrecked savings rate. |
-| `AVISO FNCL` −$25 ×5, `MD Tfr to …6011` −$62.90 | Investment contributions and internal transfers — savings, not spending. |
-| `407 ETR` −$573.86, `AVIVA INSURANCE` −$187.49 | Fixed bills **already declared** in the Income & bills tab, which the dashboard overlays onto every active month. |
-| `Payroll Deposit NATIONAL SHUNT SERVICE LTD` +$999.65 ×4 | Income. Credits never count as spend, and `budget_income` stays the source of truth for what comes in. |
+| `Online Bill Payment Canadian Tire Mastercard` −$1,100.00 | Pays a card whose charges are **already imported** from its own statement. Counting it counts that spending twice. |
+| `Withdrawal Weekly deposit from …` −$100 ×4 | Transfer to the household's joint chequing account: invented spending, and a wrecked savings rate. |
+| `AVISO FNCL` −$10 ×4, `MD Tfr to …4321` −$50.00 | Investment contributions and internal transfers — savings, not spending. |
+| `407 ETR` −$90.00, `AVIVA INSURANCE` −$150.00 | Fixed bills **already declared** in the Income & bills tab, which the dashboard overlays onto every active month. |
+| `Payroll Deposit SAMPLE EMPLOYER` +$1,000.00 ×4 | Income. Credits never count as spend, and `budget_income` stays the source of truth for what comes in. |
 
 `api/_lib/budget-chequing.js` (pure, unit-tested) handles this in two parts:
 
@@ -283,9 +327,9 @@ data the statement actually reported.
 1. **A pattern rule that excludes the row wins outright.** A description
    that says TRANSFER or names a credit card has identified itself and must
    not be second-guessed by a heuristic on amount and date. This is not
-   hypothetical: the Aug 28 **$500.00** transfer lands on the 28th, which is
-   also the declared due day of a **$540** toll bill — under the original
-   (looser, bill-first) matching it was claimed as that bill. Mislabelling a
+   hypothetical: a transfer that lands on the due day of a declared bill of
+   nearly the same size was, under the original (looser, bill-first)
+   matching, claimed as that bill. Mislabelling a
    transfer is the harmless version; the same coincidence on a real purchase
    would have **hidden** it.
 2. Then a declared bill — the household declared it and the dashboard
@@ -332,7 +376,7 @@ server.
 
 ## 5. Feature matrix (current)
 
-- ✅ Auth gate + allowlisted API (11 endpoints, all fail closed)
+- ✅ Own sign-in + API that checks it on every call (all fail closed)
 - ✅ Households: one shared ledger per household, invite-code joining
   (single-use, 7-day, hash-only storage), member list with display names,
   owner-only invite/revoke/remove, soft removal that preserves attribution
@@ -371,10 +415,13 @@ server.
   kept for both members in the selected period; tapping a person focuses
   the whole dashboard on them. (Replaced the Household tab's spend-per-
   person list — that tab is pure admin now.)
-- ✅ CSV upload: Amex format verified against a real statement (41/41 rows);
-  generic column-mapping UI for any other bank; dry-run review before commit
-- ✅ PDF upload: Amex, Canadian Tire / Triangle, TD and Kawartha / Libro
-  statements parsed in-browser (pdf.js) with bank auto-detection, each
+- ✅ Bulk upload with automatic accounts: any number of PDFs and CSVs at once,
+  one import button, undo, and a list of past imports that can be taken back
+- ✅ Claude checks every statement before it is saved, and answers questions
+  in the Ask tab ("how much did I spend on December 12?")
+- ✅ Joint accounts and lines of credit
+- ✅ PDF upload: Amex, Canadian Tire / Triangle, TD, Tangerine (card) and
+  Kawartha / Libro statements parsed in-browser (pdf.js) with bank auto-detection, each
   verified against real statements; stated totals (section totals /
   "CALCULATING YOUR BALANCE" / Amex's "Total of …" lines / a bank
   statement's Total Debits & Credits) cross-checked against parsed sums so
@@ -384,8 +431,7 @@ server.
   Budgetter's money-out convention, and a row-by-row review holds back card
   payments, internal transfers, savings contributions and bills already
   declared in the Income & bills tab — at `count_pct = 0`, so they stay on
-  the record without counting. Verified end to end: the fixture's $4,894.85
-  of debits resolves to $239.90 of spending. Every row is checked against
+  the record without counting. Every row is checked against
   the statement's own running balance, so a misread digit or a dropped minus
   sign is caught on the exact row that caused it.
 - ✅ Auto-categorization: ~95 built-in rules + personal overrides + backfill
@@ -424,8 +470,7 @@ server.
   scenarios (household-shared, max 12). "Bought it" writes the payment (with
   its real end month) and the insurance into Monthly payments — never fuel or
   maintenance, which arrive as card charges and would double-count
-- ✅ Statement freshness chips: per-account "data through …" /
-  "nothing since …" on the dashboard, click-through to Upload
+- ✅ "So far" on the Upload tab: the dates each account covers and its imports
 - ✅ Bill reminder emails: daily cron, grouped per household and sent to every
   member, N days before each due date (see the reminders section above)
 - ✅ Design: dataviz-method charts (single-hue magnitude palette, validated
@@ -455,6 +500,7 @@ computationally (script-checked, not eyeballed):
 - The TD CSV layout is still an unverified guess — the mapping-confirmation
   step is the safety net until a real export is seen. (Triangle and TD are
   handled via their PDF statements instead; Amex CSV is verified.)
+- Tangerine *chequing* has no parser yet, so Claude reads those statements.
 - Removing a member deliberately does NOT rewrite their data: their cards,
   personal bills and income keep the departed owner (soft-remove keeps names
   resolving), stay in Household-scope numbers, and simply have no scope pill
@@ -482,7 +528,7 @@ computationally (script-checked, not eyeballed):
   number is wrong.
 - Reference numbers in chequing descriptions are stripped before storage:
   a 7+ digit run is masked to its last four (`Deposit Transfer from
-  (…6011)`) and a per-transaction trace code (`DB567F0200000000020`) is
+  (…4321)`) and a per-transaction trace code (`DB567F0200000000020`) is
   dropped entirely. The masking parentheses are load-bearing —
   `cleanMerchant()` strips a *trailing* digit run, and the closing bracket
   is what stops it eating the mask.
@@ -517,7 +563,7 @@ computationally (script-checked, not eyeballed):
   join is refused rather than guessing. One side has to start empty.
 - Only the *owner* can invite, revoke or remove, and ownership can't be
   transferred — deliberate while the app is this small, but it does mean the
-  owner's Clerk account is a single point of administration.
+  owner's account is a single point of administration.
 - `resolveHousehold()` costs one extra indexed round trip per request. Fine at
   this scale; it's the obvious thing to cache (short TTL) if it ever matters.
 
@@ -570,7 +616,8 @@ with `requireUser()`, then `resolveHousehold()`, then filters by
 member for attribution.*
 
 *Testing: `npm run test:api` covers the pure server helpers; `npm test` covers
-the pure browser maths — the PDF parsers plus `Afford/loan.test.js` (33 cases:
+the pure browser maths — the PDF parsers, the upload rules, the whole page against a made-up server
+(`Budgetter.test.jsx`), plus `Afford/loan.test.js` (33 cases:
 amortization cross-checked against a standard loan table, the
 payment↔principal inverse, the affordability tiers, and the degenerate cases —
 0% APR, cash purchase, no income on file, a household already overspending).

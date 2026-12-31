@@ -106,7 +106,7 @@ describe("importing a real chequing statement", () => {
         .map((r) => [r.merchantClean, r.amountCents, r.category])
     ).toEqual([
       ["POINT OF SALE WITHDRAWAL ALMOST PERFECT", 1481, "uncategorized"],
-      ["EXTERNAL WITHDRAWAL MISCELLANEOUS PAYMENTS NSLSC (…7632)", 22509, "Bills"],
+      ["EXTERNAL WITHDRAWAL MISCELLANEOUS PAYMENTS NSLSC (…4321)", 22509, "Bills"],
     ]);
   });
 

@@ -4,7 +4,7 @@
 // budgets, and how many charges are still uncategorized. All scoped to the
 // household resolved from the verified caller; aggregation happens in SQL so
 // the payload stays small no matter how many transactions accumulate.
-const { requireUser, sendAuthError } = require("../budget-auth");
+const { requireUser, sendAuthError } = require("../app-auth");
 const { getSql, ensureTables } = require("../budget-db");
 const { resolveHousehold } = require("../budget-household");
 
@@ -48,7 +48,7 @@ module.exports = async (req, res) => {
     const months = await sql`
       SELECT to_char(t.posted_date, 'YYYY-MM') AS month,
              t.category,
-             COALESCE(a.member_user_id, a.user_id) AS member_user_id,
+             CASE WHEN a.shared THEN NULL ELSE COALESCE(a.member_user_id, a.user_id) END AS member_user_id,
              SUM(ROUND(t.amount_cents * t.count_pct / 100.0))::int AS spend_cents,
              COUNT(*) FILTER (WHERE t.count_pct > 0)::int AS tx_count
         FROM budget_transactions t
@@ -65,7 +65,7 @@ module.exports = async (req, res) => {
     const merchants = await sql`
       SELECT to_char(t.posted_date, 'YYYY-MM') AS month,
              t.merchant_clean,
-             COALESCE(a.member_user_id, a.user_id) AS member_user_id,
+             CASE WHEN a.shared THEN NULL ELSE COALESCE(a.member_user_id, a.user_id) END AS member_user_id,
              SUM(ROUND(t.amount_cents * t.count_pct / 100.0))::int AS spend_cents,
              COUNT(*) FILTER (WHERE t.count_pct > 0)::int AS tx_count
         FROM budget_transactions t
@@ -106,14 +106,14 @@ module.exports = async (req, res) => {
 
     // Per-account data freshness for the dashboard's "did I upload?" chips.
     const accounts = await sql`
-      SELECT a.id, a.label, a.bank,
+      SELECT a.id, a.label, a.bank, a.last4, a.kind, a.shared,
              to_char(MAX(t.posted_date), 'YYYY-MM-DD') AS last_tx_date,
              COUNT(t.id)::int AS tx_count
         FROM budget_accounts a
         LEFT JOIN budget_transactions t
           ON t.account_id = a.id AND t.household_id = a.household_id
        WHERE a.household_id = ${household.id}
-       GROUP BY a.id, a.label, a.bank
+       GROUP BY a.id
        ORDER BY a.label ASC
     `;
 

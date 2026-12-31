@@ -11,13 +11,13 @@
 // owning household gets ONE grouped email listing that day's bills — a
 // shared ledger means a shared heads-up. Running daily + exact-day match =
 // naturally idempotent, no sent-log table needed. Recipient addresses come
-// from Clerk (the only place emails live — the budget DB stores none).
+// from app_users, our own user table (the budget_ tables store none).
 //
 // ?dryRun=1 returns what WOULD be sent without sending — same auth.
-const { createClerkClient } = require("@clerk/backend");
 const nodemailer = require("nodemailer");
 const { getSql, ensureTables } = require("../budget-db");
 const { activeMemberIds } = require("../budget-household");
+const { ensureUserTables } = require("../app-auth");
 
 if (!process.env.CRON_SECRET) {
   try {
@@ -115,9 +115,6 @@ module.exports = async (req, res) => {
   if (!process.env.SMTP_HOST || !process.env.CONTACT_FROM) {
     return res.status(503).json({ error: "SMTP isn't configured." });
   }
-  if (!process.env.CLERK_SECRET_KEY) {
-    return res.status(503).json({ error: "Clerk isn't configured." });
-  }
 
   const dryRun = String(req.query?.dryRun || "") === "1";
 
@@ -161,20 +158,16 @@ module.exports = async (req, res) => {
       }
     }
 
-    const clerk = createClerkClient({ secretKey: process.env.CLERK_SECRET_KEY });
+    await ensureUserTables(sql);
+    const people = await sql`
+      SELECT id, email FROM app_users
+       WHERE id = ANY(${recipients.map(([userId]) => userId)}) AND disabled_at IS NULL
+    `;
+    const emailOf = new Map(people.map((p) => [p.id, p.email]));
     const results = [];
 
     for (const [userId, bills] of recipients) {
-      let email = null;
-      try {
-        const user = await clerk.users.getUser(userId);
-        email =
-          user.primaryEmailAddress?.emailAddress ||
-          user.emailAddresses?.[0]?.emailAddress ||
-          null;
-      } catch (err) {
-        console.error(`Reminders: couldn't resolve user ${userId}:`, err.message);
-      }
+      const email = emailOf.get(userId);
       if (!email) {
         results.push({ userId, sent: false, reason: "no email" });
         continue;

@@ -1,54 +1,23 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Helmet } from "react-helmet-async";
 import { Link, Outlet } from "react-router-dom";
-import { ClerkProvider, SignedIn, SignedOut, SignIn } from "@clerk/clerk-react";
 import AppIdentity from "../../Components/AppIdentity/AppIdentity";
 import BudBackground from "./BudBackground";
+import { SessionContext, failureText, sessionFetch } from "./session";
 import "./BudgetGate.css";
 
 /*
- * Auth gate for the private /budgetter tree.
+ * The front door of the private /budgetter tree, on our own user table
+ * (api/_lib/app-auth.js). Every /api/budget/* call checks the session cookie
+ * again on the server; this only decides what to draw.
  *
- * Unlike the dashboard's shared-passcode gate, this is real per-user auth:
- * Clerk issues a session, and every /api/budget/* call re-verifies that
- * session server-side against a fail-closed user allowlist. This component
- * is only the front door — the API layer is the actual security boundary.
- *
- * Sign-ups are disabled in the Clerk dashboard; the ~5 accounts are created
- * by hand there. No key configured → a setup notice instead of a crash, so
- * the rest of the site never depends on Clerk being wired up.
+ * There is no sign-up. People are added by hand (scripts/app-users.js) and
+ * choose their own password with a code sent to their email, which is also how
+ * a forgotten one is replaced.
  *
  * It also carries Budgetter's home-screen identity, so installing from here
  * (signed in or not) gives an app that opens straight to /budgetter.
  */
-const PUBLISHABLE_KEY = process.env.REACT_APP_CLERK_PUBLISHABLE_KEY;
-
-// Match Clerk's prebuilt SignIn to the site's token set — per theme, since
-// Clerk's card doesn't read our CSS variables. The active theme lives on
-// <html data-theme> (set by ThemeSwitch); a MutationObserver keeps the
-// appearance in sync no matter what flips it (switch, ⌘K palette).
-const CLERK_APPEARANCE = {
-  light: {
-    variables: {
-      colorPrimary: "#2f6bff",
-      colorText: "#1a1a17",
-      colorBackground: "#ffffff",
-      borderRadius: "12px",
-      fontFamily: '"Space Grotesk", "Inter", system-ui, sans-serif',
-    },
-  },
-  dark: {
-    variables: {
-      colorPrimary: "#6e93ff",
-      colorText: "#eef2e9",
-      colorBackground: "#1d1f1a",
-      colorInputBackground: "#24261f",
-      colorInputText: "#eef2e9",
-      borderRadius: "12px",
-      fontFamily: '"Space Grotesk", "Inter", system-ui, sans-serif',
-    },
-  },
-};
 
 const useSiteTheme = () => {
   const read = () =>
@@ -71,82 +40,210 @@ const CHROME = {
   dark: { themeColor: "#121310", statusBar: "black" },
 };
 
-const GateShell = ({ children }) => (
-  <div className="bud-gate">
-    <BudBackground />
-    <Helmet>
-      <title>Budgetter | Charlie Haldane</title>
-      {/* Private tool — never indexed, never previewed. */}
-      <meta name="robots" content="noindex, nofollow" />
-    </Helmet>
-    <div className="bud-gate-inner">
-      <p className="bud-gate-kicker">Private / 01</p>
-      <h1 className="bud-gate-title">Budgetter</h1>
-      {children}
-      <Link to="/" className="bud-gate-back">
-        ← Back to the site
-      </Link>
-    </div>
-  </div>
+const Field = ({ label, hint, ...input }) => (
+  <label className="bud-gate-field">
+    <span>{label}</span>
+    <input {...input} />
+    {hint && <small>{hint}</small>}
+  </label>
 );
+
+/** Sign in, or choose a password with an emailed code. */
+export const SignInForm = ({ onSignedIn, request = sessionFetch }) => {
+  // "in" (email + password) → "email" (ask for a code) → "code" (use it)
+  const [step, setStep] = useState("in");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [code, setCode] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  const go = (next) => {
+    setStep(next);
+    setPassword("");
+    setCode("");
+    setError("");
+  };
+
+  const send = async (path, body) => {
+    setBusy(true);
+    setError("");
+    const reply = await request(path, { method: "POST", body: JSON.stringify(body) });
+    setBusy(false);
+    if (reply.res.ok && reply.data?.ok) return reply.data;
+    setError(failureText(reply));
+    return null;
+  };
+
+  const submit = async (e) => {
+    e.preventDefault();
+    if (step === "in") {
+      const data = await send("/api/budget/session", { email, password });
+      if (data) onSignedIn(data.user);
+    } else if (step === "email") {
+      const data = await send("/api/budget/password", { action: "code", email });
+      if (data) go("code");
+    } else {
+      const data = await send("/api/budget/password", { action: "set", email, code, password });
+      if (data) onSignedIn(data.user);
+    }
+  };
+
+  return (
+    <form className="bud-gate-card bud-gate-form" onSubmit={submit}>
+      {step === "email" && (
+        <p>We'll email you a code to choose your password with.</p>
+      )}
+      {step === "code" && (
+        <p>
+          If <strong>{email}</strong> has an account, a code is on its way. It works for 30 minutes.
+        </p>
+      )}
+
+      {step !== "code" && (
+        <Field
+          label="Email"
+          type="email"
+          name="email"
+          autoComplete="username"
+          required
+          value={email}
+          onChange={(e) => setEmail(e.target.value)}
+        />
+      )}
+      {step === "code" && (
+        <Field
+          label="Code"
+          name="code"
+          autoComplete="one-time-code"
+          autoCapitalize="characters"
+          spellCheck={false}
+          required
+          value={code}
+          onChange={(e) => setCode(e.target.value)}
+        />
+      )}
+      {step !== "email" && (
+        <Field
+          label={step === "code" ? "New password" : "Password"}
+          hint={step === "code" ? "At least 10 characters." : null}
+          type="password"
+          name="password"
+          autoComplete={step === "code" ? "new-password" : "current-password"}
+          minLength={step === "code" ? 10 : undefined}
+          required
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+        />
+      )}
+
+      {error && (
+        <p className="bud-gate-error" role="alert">
+          {error}
+        </p>
+      )}
+
+      <button type="submit" className="bud-gate-submit" disabled={busy}>
+        {busy
+          ? "One moment…"
+          : { in: "Sign in", email: "Email me a code", code: "Save and sign in" }[step]}
+      </button>
+      <button
+        type="button"
+        className="bud-gate-link"
+        onClick={() => go(step === "in" ? "email" : step === "code" ? "email" : "in")}
+      >
+        {
+          {
+            in: "First time here, or forgot your password?",
+            email: "Back to sign in",
+            code: "Send another code",
+          }[step]
+        }
+      </button>
+    </form>
+  );
+};
 
 const BudgetGate = () => {
   const theme = useSiteTheme();
-  const identity = (
-    <AppIdentity
-      title="Budgetter"
-      scope="/budgetter"
-      manifest="/budgetter.webmanifest"
-      icon="/budgetter-icon-180.png"
-      {...CHROME[theme]}
-    />
-  );
+  // checking → in | out | offline
+  const [state, setState] = useState({ status: "checking", user: null, error: "" });
 
-  if (!PUBLISHABLE_KEY) {
-    return (
-      <>
-        {identity}
-        <GateShell>
-          <div className="bud-gate-card bud-gate-setup">
-            <p className="bud-gate-mono">SETUP REQUIRED</p>
-            <p>
-              Auth isn't configured yet. Create a Clerk app (sign-ups disabled),
-              then set <code>REACT_APP_CLERK_PUBLISHABLE_KEY</code> in{" "}
-              <code>.env.local</code> and restart the dev server.
-            </p>
-          </div>
-        </GateShell>
-      </>
-    );
-  }
+  const check = useCallback(async () => {
+    setState((s) => ({ ...s, status: "checking" }));
+    const reply = await sessionFetch("/api/budget/session");
+    if (reply.res.ok && reply.data?.user) {
+      setState({ status: "in", user: reply.data.user, error: "" });
+    } else if (reply.res.status === 401) {
+      setState({ status: "out", user: null, error: "" });
+    } else {
+      setState({ status: "offline", user: null, error: failureText(reply, "The server isn't answering.") });
+    }
+  }, []);
+
+  useEffect(() => {
+    check();
+  }, [check]);
+
+  const session = useMemo(
+    () => ({
+      user: state.user,
+      api: async (path, options) => {
+        const reply = await sessionFetch(path, options);
+        // Signed out elsewhere, or the session ran out: back to the door.
+        if (reply.res.status === 401) setState({ status: "out", user: null, error: "" });
+        return reply;
+      },
+      signOut: async () => {
+        await sessionFetch("/api/budget/session", { method: "DELETE" });
+        setState({ status: "out", user: null, error: "" });
+      },
+    }),
+    [state.user]
+  );
 
   return (
     <>
-      {identity}
-      <ClerkProvider
-        publishableKey={PUBLISHABLE_KEY}
-        afterSignOutUrl="/"
-        appearance={CLERK_APPEARANCE[theme]}
-      >
-        <SignedIn>
-          <Helmet>
-            <meta name="robots" content="noindex, nofollow" />
-          </Helmet>
+      <AppIdentity
+        title="Budgetter"
+        scope="/budgetter"
+        manifest="/budgetter.webmanifest"
+        icon="/budgetter-icon-180.png"
+        {...CHROME[theme]}
+      />
+      <Helmet>
+        <title>Budgetter | Charlie Haldane</title>
+        {/* Private tool — never indexed, never previewed. */}
+        <meta name="robots" content="noindex, nofollow" />
+      </Helmet>
+      {state.status === "in" ? (
+        <SessionContext.Provider value={session}>
           <Outlet />
-        </SignedIn>
-        <SignedOut>
-          <GateShell>
-            <p className="bud-gate-sub">
-              A private spending tracker. Accounts are invite-only — if you're
-              not one of the five, this is as far as the tour goes.
-            </p>
-            <div className="bud-gate-clerk">
-              {/* Without forceRedirectUrl, Clerk's post-sign-in default is "/". */}
-              <SignIn routing="hash" forceRedirectUrl="/budgetter" />
-            </div>
-          </GateShell>
-        </SignedOut>
-      </ClerkProvider>
+        </SessionContext.Provider>
+      ) : (
+        <div className="bud-gate">
+          <BudBackground />
+          <div className="bud-gate-inner">
+            <h1 className="bud-gate-title">Budgetter</h1>
+            {state.status === "checking" && <p className="bud-gate-sub">One moment…</p>}
+            {state.status === "out" && (
+              <SignInForm onSignedIn={(user) => setState({ status: "in", user, error: "" })} />
+            )}
+            {state.status === "offline" && (
+              <div className="bud-gate-card">
+                <p className="bud-gate-error">{state.error}</p>
+                <button type="button" className="bud-gate-submit" onClick={check}>
+                  Try again
+                </button>
+              </div>
+            )}
+            <Link to="/" className="bud-gate-back">
+              ← Back to the site
+            </Link>
+          </div>
+        </div>
+      )}
     </>
   );
 };

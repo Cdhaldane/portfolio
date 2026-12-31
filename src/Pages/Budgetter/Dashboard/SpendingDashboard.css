@@ -977,7 +977,6 @@
     min-height: 40px;
   }
   .bdb-chip--small,
-  .bdb-fresh-chip,
   .bdb-budget-edit button {
     min-height: 36px;
   }
@@ -1079,57 +1078,6 @@
   .bdb-person {
     transition: none;
   }
-}
-
-/* ---- statement freshness chips ---- */
-.bdb-fresh {
-  display: flex;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.bdb-fresh-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  font-family: "IBM Plex Mono", monospace;
-  font-size: 0.7rem;
-  letter-spacing: 0.04em;
-  color: var(--ink-soft);
-  background: var(--card);
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  padding: 6px 12px;
-  cursor: pointer;
-  transition: border-color 0.25s cubic-bezier(0.16, 1, 0.3, 1);
-}
-
-.bdb-fresh-chip:hover {
-  border-color: var(--blue);
-}
-
-.bdb-fresh-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--ink-soft);
-  flex: none;
-}
-
-.bdb-fresh-chip.is-fresh .bdb-fresh-dot {
-  background: var(--sage);
-}
-
-/* Stale/empty state carries words ("nothing since…"), never color alone. */
-.bdb-fresh-chip.is-stale,
-.bdb-fresh-chip.is-empty {
-  color: var(--bad-text);
-  border-color: var(--bad-text);
-}
-
-.bdb-fresh-chip.is-stale .bdb-fresh-dot,
-.bdb-fresh-chip.is-empty .bdb-fresh-dot {
-  background: var(--accent);
 }
 
 /* ---- drill rows: excluded / split ---- */

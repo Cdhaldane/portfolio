@@ -1,6 +1,5 @@
 import { useMemo, useState } from "react";
-import { useAuth } from "@clerk/clerk-react";
-import { budgetFetch } from "../api";
+import { useApi } from "../session";
 import { fmtMoney } from "../format";
 import { activeMembers, memberLabel, memberInitials } from "../members";
 import Dropdown from "../Dropdown";
@@ -14,12 +13,11 @@ import "./HouseholdPanel.css";
  * mutations and calls onReload() after each one.
  *
  * Joining is code-based on purpose: the owner mints a code, reads it out, and
- * the other person types it in. Nobody has to copy a Clerk user id around,
- * and the code is only half the gate — the API allowlist is still the thing
- * that decides who can reach Budgetter at all.
+ * the other person types it in. The code is only half the gate: they also need
+ * a Budgetter sign-in, which is added by hand (scripts/app-users.js).
  */
 const HouseholdPanel = ({ data, loading, error, onReload, onMutate }) => {
-  const { getToken } = useAuth();
+  const api = useApi();
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const [failure, setFailure] = useState("");
@@ -50,7 +48,7 @@ const HouseholdPanel = ({ data, loading, error, onReload, onMutate }) => {
     setBusy(true);
     setFailure("");
     setNotice("");
-    const { res, data: body } = await budgetFetch(getToken, "/api/budget/household", options);
+    const { res, data: body } = await api("/api/budget/household", options);
     setBusy(false);
     if (!res.ok || !body?.ok) {
       setFailure(
@@ -110,9 +108,7 @@ const HouseholdPanel = ({ data, loading, error, onReload, onMutate }) => {
     }
     setBusy(true);
     setFailure("");
-    const { res, data: body } = await budgetFetch(
-      getToken,
-      `/api/budget/household?memberUserId=${encodeURIComponent(userId)}`,
+    const { res, data: body } = await api(`/api/budget/household?memberUserId=${encodeURIComponent(userId)}`,
       { method: "DELETE" }
     );
     setBusy(false);
@@ -127,9 +123,7 @@ const HouseholdPanel = ({ data, loading, error, onReload, onMutate }) => {
   const revoke = async (id) => {
     setBusy(true);
     setFailure("");
-    const { res, data: body } = await budgetFetch(
-      getToken,
-      `/api/budget/household?inviteId=${encodeURIComponent(id)}`,
+    const { res, data: body } = await api(`/api/budget/household?inviteId=${encodeURIComponent(id)}`,
       { method: "DELETE" }
     );
     setBusy(false);
@@ -154,16 +148,19 @@ const HouseholdPanel = ({ data, loading, error, onReload, onMutate }) => {
     }
   };
 
-  const assignCard = async (accountId, memberUserId) => {
+  const assignAccount = async (accountId, whose) => {
     setBusy(true);
     setFailure("");
-    const { res, data: body } = await budgetFetch(getToken, "/api/budget/accounts", {
+    const { res, data: body } = await api("/api/budget/accounts", {
       method: "PATCH",
-      body: JSON.stringify({ id: accountId, memberUserId }),
+      body: JSON.stringify({
+        id: accountId,
+        ...(whose === "joint" ? { shared: true } : { shared: false, memberUserId: whose }),
+      }),
     });
     setBusy(false);
     if (!res.ok || !body?.ok) {
-      setFailure(body?.error || "Couldn't reassign that card.");
+      setFailure(body?.error || "Couldn't change that account.");
       return;
     }
     onReload?.();
@@ -251,10 +248,8 @@ const HouseholdPanel = ({ data, loading, error, onReload, onMutate }) => {
           )}
           <p className="hh-sub">
             {shared
-              ? `${active.length} people share this ledger — every card, bill, budget and
-                 income source below is common ground.`
-              : `Everything in Budgetter belongs to this household. Invite someone and you
-                 both see the same numbers.`}
+              ? `${active.length} people see and edit the same numbers.`
+              : "Invite someone and you both see the same numbers."}
           </p>
         </div>
         <span className={`hh-role ${isOwner ? "hh-role--owner" : ""}`}>
@@ -316,10 +311,10 @@ const HouseholdPanel = ({ data, loading, error, onReload, onMutate }) => {
                       </span>
                       <span className="hh-person-meta">
                         {spend
-                          ? `${fmtMoney(spend.latestCents)} on their cards in ${
+                          ? `${fmtMoney(spend.latestCents)} spent in ${
                               data?.latestMonth || "the latest month"
                             }`
-                          : "no card spending recorded yet"}
+                          : "no spending recorded yet"}
                       </span>
                     </>
                   )}
@@ -365,8 +360,7 @@ const HouseholdPanel = ({ data, loading, error, onReload, onMutate }) => {
         <section className="hh-card">
           <h3 className="hh-h3">Invite someone</h3>
           <p className="hh-sub">
-            They need a Budgetter account (created by hand — sign-ups are off) and to be on the
-            API allowlist. Then this code puts them in your household.
+            They need a Budgetter sign-in first. Then this code puts them in your household.
           </p>
 
           {freshCode ? (
@@ -452,10 +446,9 @@ const HouseholdPanel = ({ data, loading, error, onReload, onMutate }) => {
 
       {shared && (data?.accounts || []).length > 0 && (
         <section className="hh-card">
-          <h3 className="hh-h3">Whose card is whose</h3>
+          <h3 className="hh-h3">Whose account is whose</h3>
           <p className="hh-sub">
-            Spend-per-person reads this, not who uploaded the statement — so one person can
-            import everything and the split still comes out right.
+            Decides whose spending it is, whoever uploads the statement. Joint is split evenly.
           </p>
           <ul className="hh-cards">
             {data.accounts.map((account) => (
@@ -466,13 +459,16 @@ const HouseholdPanel = ({ data, loading, error, onReload, onMutate }) => {
                 </span>
                 <Dropdown
                   ariaLabel={`Who owns ${account.label}`}
-                  value={account.memberUserId || ""}
+                  value={account.shared ? "joint" : account.memberUserId || ""}
                   disabled={busy}
-                  onChange={(v) => assignCard(account.id, v)}
-                  options={active.map((member) => ({
-                    value: member.userId,
-                    label: memberLabel(member, youId),
-                  }))}
+                  onChange={(v) => assignAccount(account.id, v)}
+                  options={[
+                    ...active.map((member) => ({
+                      value: member.userId,
+                      label: memberLabel(member, youId),
+                    })),
+                    { value: "joint", label: "Joint" },
+                  ]}
                 />
               </li>
             ))}

@@ -10,7 +10,7 @@
 //          that (a) match the same cleaned merchant name and (b) are still
 //          at the 'uncategorized' default — never overwrites a category
 //          someone set deliberately elsewhere.
-const { requireUser, sendAuthError } = require("../budget-auth");
+const { requireUser, sendAuthError } = require("../app-auth");
 const { getSql, ensureTables } = require("../budget-db");
 const { resolveHousehold } = require("../budget-household");
 
@@ -89,7 +89,7 @@ module.exports = async (req, res) => {
       // columns as JS Date objects, which JSON-serialize as full ISO
       // timestamps and shift by a day (or break parsing) in the client.
       const rows = await sql`
-        SELECT t.id, t.account_id, a.label AS account_label,
+        SELECT t.id, t.account_id, a.label AS account_label, a.shared AS account_shared,
                to_char(t.posted_date, 'YYYY-MM-DD') AS posted_date,
                t.merchant_clean, t.amount_cents, t.category, t.count_pct, t.created_at,
                t.user_id AS added_by, m.display_name AS added_by_name
@@ -102,7 +102,7 @@ module.exports = async (req, res) => {
            AND (${qLike}::text IS NULL OR t.merchant_clean LIKE ${qLike})
            AND (${category || null}::text IS NULL OR t.category = ${category})
            AND (${addedBy}::text IS NULL OR t.user_id = ${addedBy})
-           AND (${cardOf}::text IS NULL OR a.member_user_id = ${cardOf})
+           AND (${cardOf}::text IS NULL OR a.shared OR a.member_user_id = ${cardOf})
            AND (${from}::date IS NULL OR t.posted_date >= ${from})
            AND (${to}::date IS NULL OR t.posted_date < ${to})
          ORDER BY t.posted_date DESC, t.id DESC

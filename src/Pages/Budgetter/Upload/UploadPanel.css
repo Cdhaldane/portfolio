@@ -1,597 +1,517 @@
-/* Structural styles only — reads --ink/--paper/--blue/etc. from the
-   ancestor .bud page wrapper (Budgetter.css), so no tokens are redeclared. */
+/* Upload tab (.up-*). Reads its tokens from the ancestor .bud wrapper. */
 
-.upl {
+.up {
   display: flex;
   flex-direction: column;
-  gap: 28px;
+  gap: 18px;
 }
 
-.upl-step {
-  padding: 22px;
+/* ---- drop zone ---- */
+.up-drop {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 190px;
+  padding: 24px;
+  text-align: center;
+  border: 1.5px dashed var(--line);
+  border-radius: 18px;
   background: var(--card);
-  border: 1px solid var(--line);
-  border-radius: 16px;
-  -webkit-backdrop-filter: blur(8px);
-  backdrop-filter: blur(8px);
-  animation: upl-in 0.5s cubic-bezier(0.16, 1, 0.3, 1) both;
+  cursor: pointer;
+  transition: border-color 0.25s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
-@keyframes upl-in {
+.up-drop.is-small {
+  min-height: 92px;
+  padding: 16px;
+}
+
+.up-drop:hover,
+.up-drop.is-over,
+.up-drop:focus-within {
+  border-color: var(--blue);
+}
+
+.up-drop.is-over {
+  border-style: solid;
+}
+
+.up-drop input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.up-drop strong {
+  font-family: "Space Grotesk", sans-serif;
+  font-size: 1.05rem;
+}
+
+.up-drop span {
+  font-size: 0.88rem;
+  color: var(--ink-soft);
+}
+
+/* ---- the files ---- */
+.up-list,
+.up-rows,
+.up-problems,
+.up-onfile ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.up-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.up-item {
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--card);
+  animation: up-in 0.35s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes up-in {
   from {
     opacity: 0;
-    transform: translateY(10px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
+    transform: translateY(8px);
   }
 }
 
-.upl-num {
-  font-family: "IBM Plex Mono", monospace;
-  font-size: 0.72rem;
-  letter-spacing: 0.2em;
-  color: var(--blue-deep);
-  margin: 0 0 6px;
-}
-
-.upl-step--done .upl-num {
-  color: var(--good-text);
-  font-size: 1rem;
-}
-
-.upl-h {
-  font-family: "Space Grotesk", sans-serif;
-  font-weight: 600;
-  font-size: 1.25rem;
-  margin: 0 0 10px;
-}
-
-.upl-hint {
-  font-size: 0.9rem;
-  line-height: 1.55;
-  color: var(--ink-soft);
-  margin: 0 0 14px;
-  max-width: 60ch;
-}
-
-/*
- * Selects need a SOLID background, not the glass-card translucency used
- * elsewhere: an open <select>'s option list renders as its own native
- * surface that doesn't composite an author's alpha-transparent background
- * against the page behind it. Left translucent, the popup falls back to a
- * plain white surface while the text color still follows --ink (light in
- * dark mode) — which is exactly how you get white-on-white. Setting color +
- * background explicitly on `option` too, since some engines only honour
- * <select>'s own styling for the closed box, not the popup list.
- */
-.upl-select,
-.upl-newaccount select,
-.upl-newaccount input {
-  font-family: "Inter", system-ui, sans-serif;
-  font-size: 0.92rem;
-  color: var(--ink);
-  background-color: #f5f7f1;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  padding: 10px 12px;
-}
-
-.upl-select option,
-.upl-newaccount select option {
-  color: var(--ink);
-  background: #f5f7f1;
-}
-
-[data-theme="dark"] .upl-select,
-[data-theme="dark"] .upl-newaccount select,
-[data-theme="dark"] .upl-newaccount input {
-  background-color: #1d1f1a;
-}
-
-[data-theme="dark"] .upl-select option,
-[data-theme="dark"] .upl-newaccount select option {
-  color: var(--ink);
-  background: #1d1f1a;
-}
-
-.upl-select {
-  width: 100%;
-  max-width: 360px;
-}
-
-.upl-link {
-  display: inline-block;
-  margin-top: 10px;
-  font-family: "IBM Plex Mono", monospace;
-  font-size: 0.78rem;
-  letter-spacing: 0.05em;
-  color: var(--blue-deep);
-  background: none;
-  border: none;
-  padding: 0;
-  cursor: pointer;
-}
-
-.upl-link:hover {
-  color: var(--blue);
-}
-
-.upl-newaccount {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-  margin-top: 14px;
-}
-
-.upl-newaccount input[type="text"] {
-  flex: 1 1 160px;
-}
-
-.upl-newaccount button {
-  font-family: "Space Grotesk", sans-serif;
-  font-weight: 600;
-  font-size: 0.85rem;
-  color: #fff;
-  background: var(--blue);
-  border: none;
-  border-radius: 10px;
-  padding: 10px 16px;
-  cursor: pointer;
-  transition: background 0.25s cubic-bezier(0.16, 1, 0.3, 1);
-}
-
-.upl-newaccount button:hover {
-  background: var(--blue-deep);
-}
-
-.upl-newaccount button:disabled {
-  opacity: 0.6;
-  cursor: default;
-}
-
-.upl input[type="file"] {
-  font-family: "Inter", system-ui, sans-serif;
-  font-size: 0.88rem;
-  color: var(--ink-soft);
-}
-
-.upl-error {
-  font-size: 0.85rem;
-  color: var(--bad-text);
-  margin: 10px 0 0;
-}
-
-/* ---- column mapping ---- */
-.upl-mapping-grid {
+.up-item-head {
   display: grid;
-  gap: 12px;
-  margin-bottom: 16px;
-}
-
-.upl-mapping-row {
-  display: flex;
+  grid-template-columns: minmax(0, 1fr) auto auto;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
+  gap: 8px 16px;
 }
 
-.upl-mapping-row span {
-  font-size: 0.88rem;
+.up-item-main {
+  min-width: 0;
+}
+
+.up-item-main strong {
+  display: block;
+  font-family: "Space Grotesk", sans-serif;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.up-file {
+  font-size: 0.92rem;
+}
+
+.up-account .bdd-btn {
+  font-family: "Space Grotesk", sans-serif;
+  font-weight: 600;
+  padding: 6px 12px;
+}
+
+.up-meta,
+.up-note {
+  margin: 6px 0 0;
+  font-size: 0.82rem;
+  line-height: 1.5;
   color: var(--ink-soft);
-  flex: 1 1 auto;
 }
 
-/* Sizing hooks for the custom dropdowns (the component styles itself). */
-.upl-account-dd {
-  width: 100%;
-  max-width: 360px;
+.up-meta:empty {
+  display: none;
 }
 
-.upl-mapping-row .bdd {
-  flex: 1 1 220px;
-  max-width: 320px;
-  /* Headerless CSVs put a ~40ch sample in the label; without this the flex
-     item's min-width:auto would push the whole step wider than a phone. */
-  min-width: 0;
-}
-
-.upl-mapping-row select {
-  flex: 1 1 220px;
-  max-width: 320px;
-  /* Headerless CSVs put a ~40ch sample in the option text; without this the
-     flex item's min-width:auto keeps the select at its intrinsic ~300px and
-     pushes the whole step wider than a phone. */
-  min-width: 0;
-  font-family: "IBM Plex Mono", monospace;
-  font-size: 0.8rem;
-  color: var(--ink);
-  background-color: #f5f7f1;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  padding: 8px 10px;
-}
-
-.upl-mapping-row select option {
-  color: var(--ink);
-  background: #f5f7f1;
-}
-
-[data-theme="dark"] .upl-mapping-row select {
-  background-color: #1d1f1a;
-}
-
-[data-theme="dark"] .upl-mapping-row select option {
-  color: var(--ink);
-  background: #1d1f1a;
-}
-
-.upl-flip {
-  display: flex;
+.up-state {
+  display: inline-flex;
   align-items: center;
   gap: 8px;
   font-size: 0.85rem;
   color: var(--ink-soft);
-  margin-bottom: 8px;
 }
 
-/* ---- pdf statement review ---- */
-.upl-checks {
-  list-style: none;
-  margin: 0 0 14px;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  font-family: "IBM Plex Mono", monospace;
-  font-size: 0.78rem;
+.up-state i {
+  width: 8px;
+  height: 8px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--ink-soft);
 }
 
-.upl-check--ok {
+.is-ok .up-state,
+.is-ok .up-state i {
   color: var(--good-text);
 }
 
-.upl-check--bad {
+.is-ok .up-state i {
+  background: var(--good-text);
+}
+
+.is-look .up-state,
+.is-bad .up-state {
   color: var(--bad-text);
 }
 
-.upl-pdftable-wrap {
-  max-height: 320px;
-  overflow-y: auto;
-  /* The chequing review adds a Counts? column — wide content scrolls inside
-     its own box instead of widening the page. */
-  overflow-x: auto;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  margin-bottom: 16px;
+.is-look .up-state i,
+.is-bad .up-state i {
+  background: var(--bad-text);
 }
 
-.upl-pdftable {
+.is-busy .up-state i {
+  background: var(--blue);
+  animation: up-pulse 1.1s ease-in-out infinite;
+}
+
+@keyframes up-pulse {
+  50% {
+    opacity: 0.3;
+  }
+}
+
+.up-item-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.up-error {
+  margin: 10px 0 0;
+  font-size: 0.88rem;
+  color: var(--bad-text);
+}
+
+.up-ask {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.up-ask p {
+  flex: 1 1 240px;
+  margin: 0;
+  font-size: 0.9rem;
+}
+
+/* ---- review ---- */
+.up-details,
+.up-columns {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 14px;
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+.up-columns p {
+  margin: 0;
+  font-size: 0.9rem;
+}
+
+.up-problems {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.up-problems li {
+  position: relative;
+  padding-left: 16px;
+  font-size: 0.9rem;
+  line-height: 1.5;
+}
+
+.up-problems li::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0.55em;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--bad-text);
+}
+
+.up-rows {
   width: 100%;
-  border-collapse: collapse;
-  font-size: 0.82rem;
 }
 
-.upl-pdftable th {
-  position: sticky;
-  top: 0;
-  text-align: left;
-  font-family: "IBM Plex Mono", monospace;
-  font-size: 0.68rem;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  font-weight: 500;
-  color: var(--ink-soft);
-  background: var(--paper-2);
-  padding: 10px 12px;
-}
-
-.upl-pdftable td {
-  padding: 8px 12px;
-  border-top: 1px solid var(--line);
-  color: var(--ink);
-}
-
-.upl-pdftable td:first-child,
-.upl-pdftable td:last-child {
-  font-family: "IBM Plex Mono", monospace;
-  font-size: 0.78rem;
-  white-space: nowrap;
-}
-
-.upl-pdftable td:last-child {
-  text-align: right;
-}
-
-.upl-amount--credit {
-  color: var(--good-text);
-}
-
-/* ---- review summary ---- */
-.upl-summary {
+.up-rows li {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
-  gap: 12px;
-  margin-bottom: 16px;
-}
-
-.upl-summary-item {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 14px;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  text-align: center;
-}
-
-.upl-summary-item strong {
-  font-family: "Space Grotesk", sans-serif;
-  font-size: 1.6rem;
-  line-height: 1;
-}
-
-.upl-summary-item span {
-  font-family: "IBM Plex Mono", monospace;
-  font-size: 0.68rem;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--ink-soft);
-}
-
-.upl-summary-item--new {
-  border-color: var(--sage);
-  background: rgba(111, 154, 94, 0.08);
-}
-
-.upl-summary-item--new strong {
-  color: var(--good-text);
-}
-
-.upl-rejected {
-  margin: 0 0 16px;
-  padding-left: 18px;
-  font-size: 0.82rem;
-  color: var(--ink-soft);
-  max-height: 120px;
-  overflow-y: auto;
-}
-
-/* ---- mapping diagnostic (shown when every row fails to parse) ---- */
-.upl-diagnostic {
-  margin: 0 0 16px;
-  padding: 12px 14px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: rgba(255, 93, 59, 0.06);
-}
-
-.upl-diagnostic-row {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 8px 0;
-  font-size: 0.8rem;
-  color: var(--ink-soft);
+  grid-template-columns: 58px minmax(0, 1fr) auto 142px 142px;
+  align-items: center;
+  gap: 6px 12px;
+  padding: 9px 0;
   border-top: 1px solid var(--line);
+  font-size: 0.88rem;
 }
 
-.upl-diagnostic-row:first-of-type {
+.up-rows li:first-child {
   border-top: none;
 }
 
-.upl-diagnostic-row code {
+.up-rows .is-off .up-row-name,
+.up-rows .is-off .up-row-amount {
+  color: var(--ink-soft);
+}
+
+.up-row-date,
+.up-row-amount {
   font-family: "IBM Plex Mono", monospace;
   font-size: 0.78rem;
+  color: var(--ink-soft);
+}
+
+.up-row-amount {
   color: var(--ink);
-  /* Raw CSV cell values are single unbroken quoted tokens — wrap them
-     rather than pushing the diagnostic wider than a phone. */
+  font-variant-numeric: tabular-nums;
+}
+
+.up-row-name {
   overflow-wrap: anywhere;
 }
 
-/* ---- actions ---- */
-.upl-actions {
-  display: flex;
-  gap: 10px;
-  flex-wrap: wrap;
-  margin-top: 6px;
+.up-row-name small {
+  display: block;
+  margin-top: 2px;
+  font-size: 0.78rem;
+  color: var(--ink-soft);
 }
 
-.upl-primary,
-.upl-secondary {
+.up-rows .bdd,
+.up-field .bdd {
+  width: 100%;
+}
+
+.up-rows .bdd-btn {
+  padding: 6px 10px;
+  font-size: 0.82rem;
+}
+
+/* ---- fields ---- */
+.up-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 12px;
+  width: 100%;
+}
+
+.up-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 0.82rem;
+  color: var(--ink-soft);
+}
+
+.up-field input {
+  font-family: "Inter", system-ui, sans-serif;
+  font-size: 0.88rem;
+  color: var(--ink);
+  background-color: #f5f7f1;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 9px 12px;
+}
+
+[data-theme="dark"] .up-field input {
+  background-color: #1d1f1a;
+}
+
+.up-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.88rem;
+}
+
+/* ---- buttons ---- */
+.up-btn {
   font-family: "Space Grotesk", sans-serif;
   font-weight: 600;
-  font-size: 0.88rem;
+  font-size: 0.8rem;
+  color: var(--ink);
+  background: none;
+  border: 1px solid var(--line);
   border-radius: 999px;
-  padding: 10px 20px;
+  padding: 7px 14px;
   cursor: pointer;
-  transition: background 0.25s cubic-bezier(0.16, 1, 0.3, 1),
-    border-color 0.25s cubic-bezier(0.16, 1, 0.3, 1), color 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+  transition:
+    border-color 0.25s cubic-bezier(0.16, 1, 0.3, 1),
+    transform 0.15s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
-.upl-primary {
-  color: #fff;
-  background: var(--blue);
-  border: none;
+.up-btn:hover:not(:disabled) {
+  border-color: var(--blue);
 }
 
-.upl-primary:hover:not(:disabled) {
-  background: var(--blue-deep);
+.up-btn:active:not(:disabled) {
+  transform: scale(0.97);
 }
 
-.upl-primary:disabled {
+.up-btn:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+
+.up-btn:disabled {
   opacity: 0.5;
   cursor: default;
 }
 
-.upl-secondary {
-  color: var(--ink-soft);
-  background: none;
-  border: 1px solid var(--line);
+.up-btn--icon {
+  width: 34px;
+  padding: 7px 0;
 }
 
-.upl-secondary:hover {
-  border-color: var(--ink-soft);
+/* The deeper blue in both themes: white on it stays readable. */
+.up-btn--main {
+  color: #fff;
+  background: #2458e0;
+  border-color: transparent;
+}
+
+.up-btn--big {
+  font-size: 0.95rem;
+  padding: 12px 24px;
+}
+
+.up-bar {
+  position: sticky;
+  bottom: max(16px, env(safe-area-inset-bottom));
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+}
+
+.up-bar .up-btn--big {
+  box-shadow: 0 14px 34px -14px rgba(26, 26, 23, 0.55);
+}
+
+.up-bar .up-note {
+  margin: 0;
+}
+
+/* ---- so far ---- */
+.up-onfile h2 {
+  margin: 14px 0 6px;
+  font-family: "Space Grotesk", sans-serif;
+  font-weight: 600;
+  font-size: 1rem;
+}
+
+.up-onfile > ul > li {
+  border-top: 1px solid var(--line);
+}
+
+.up-onfile-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 2px 16px;
+  width: 100%;
+  min-height: 44px;
+  padding: 11px 0;
+  font: inherit;
+  font-size: 0.9rem;
+  text-align: left;
   color: var(--ink);
+  background: none;
+  border: none;
+  cursor: pointer;
 }
 
-/* Touch ergonomics. (The 16px input clamp that stops iOS focus-zoom lives
-   on the .bud shell.) */
+.up-onfile-head:disabled {
+  cursor: default;
+}
+
+.up-onfile-head strong {
+  font-weight: 500;
+}
+
+.up-onfile-head:hover:not(:disabled) strong {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.up-onfile-head:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+
+.up-onfile-head span {
+  color: var(--ink-soft);
+}
+
+.up-imports {
+  padding-bottom: 10px;
+}
+
+.up-imports li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 2px 14px;
+  padding: 6px 0;
+}
+
+.up-imports .up-file {
+  overflow-wrap: anywhere;
+}
+
+.up-imports .up-meta {
+  margin: 0;
+}
+
 @media (max-width: 768px) {
-  /* "+ Add a new account" is a bare text link ~13px tall — grow its hit
-     area without moving the layout. */
-  .upl-link {
-    padding: 12px 4px;
-    margin: -12px -4px;
-    margin-top: -2px;
+  .up-item-head {
+    grid-template-columns: minmax(0, 1fr) auto;
   }
-}
-
-/* PDF review table: at phone width the nowrap date/amount cells leave the
-   merchant ~66px — reclaim the padding instead. */
-@media (max-width: 480px) {
-  .upl-pdftable th,
-  .upl-pdftable td {
-    padding-left: 8px;
-    padding-right: 8px;
+  .up-item-main {
+    grid-column: 1 / -1;
   }
-  .upl-pdftable th {
-    letter-spacing: 0.03em;
+  .up-btn {
+    min-height: 40px;
+  }
+  .up-btn--icon {
+    width: 40px;
+  }
+  .up-rows li {
+    grid-template-columns: 52px minmax(0, 1fr) auto;
+  }
+  .up-imports li {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .up-imports .up-btn {
+    grid-column: 2;
+    grid-row: 1 / 3;
+  }
+  /* The two pickers share the line under the name. */
+  .up-rows .bdd {
+    grid-column: span 1;
+  }
+  .up-rows li .bdd:nth-last-child(2) {
+    grid-column: 1 / 3;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .upl-step {
+  .up-item,
+  .is-busy .up-state i {
     animation: none;
   }
-}
-
-/* ---- account kind note ---- */
-/* Sits both inside the (flex, wrapping) new-account form and on its own in
-   the upload step, so it claims a full row in the first and behaves as an
-   ordinary block in the second. */
-.upl-kindnote {
-  flex: 1 1 100%;
-  margin: 2px 0 0;
-  max-width: 62ch;
-}
-
-/* ---- running-balance check (bank statements) ---- */
-.upl-chain {
-  font-family: "IBM Plex Mono", monospace;
-  font-size: 0.78rem;
-  margin: 0 0 14px;
-}
-
-.upl-chain--ok {
-  color: var(--good-text);
-}
-
-.upl-chain--bad {
-  color: var(--bad-text);
-}
-
-.upl-chain--bad p {
-  margin: 0 0 6px;
-}
-
-.upl-chain--bad ul {
-  margin: 0;
-  padding-left: 18px;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-/* ---- chequing row-by-row treatment ---- */
-.upl-treat {
-  margin-bottom: 4px;
-}
-
-.upl-treat-total {
-  font-family: "Space Grotesk", sans-serif;
-  font-size: 0.95rem;
-  color: var(--ink);
-  margin: 0 0 12px;
-}
-
-.upl-treat-total strong {
-  font-size: 1.25rem;
-  color: var(--blue-deep);
-}
-
-.upl-treat-name {
-  display: block;
-}
-
-.upl-treat-meta {
-  display: block;
-  font-family: "IBM Plex Mono", monospace;
-  font-size: 0.68rem;
-  color: var(--ink-soft);
-  margin-top: 2px;
-}
-
-.upl-treat-na {
-  font-family: "IBM Plex Mono", monospace;
-  font-size: 0.68rem;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--ink-soft);
-}
-
-/* A skipped row stays legible — it IS being imported — but recedes, and
-   the strikethrough on the amount says which number stops counting. */
-.upl-tr--skipped .upl-treat-name {
-  color: var(--ink-soft);
-}
-
-.upl-tr--skipped td:nth-child(3) {
-  color: var(--ink-soft);
-  text-decoration: line-through;
-}
-
-/* Count / Skip segmented control */
-.upl-seg {
-  display: inline-flex;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  overflow: hidden;
-  background: var(--paper-2);
-}
-
-.upl-seg button {
-  appearance: none;
-  border: 0;
-  background: transparent;
-  cursor: pointer;
-  padding: 5px 12px;
-  font-family: "IBM Plex Mono", monospace;
-  font-size: 0.68rem;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--ink-soft);
-  transition: background 0.25s cubic-bezier(0.16, 1, 0.3, 1), color 0.25s;
-}
-
-.upl-seg button:hover {
-  color: var(--ink);
-}
-
-.upl-seg button.is-on {
-  background: var(--blue);
-  color: #fff;
-}
-
-.upl-seg button:focus-visible {
-  outline: 2px solid var(--blue-deep);
-  outline-offset: -2px;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .upl-seg button {
+  .up-btn,
+  .up-drop {
     transition: none;
   }
 }

@@ -11,6 +11,7 @@
   ],
   "functions": {
     "api/acta/*.js": { "maxDuration": 300 },
+    "api/budget/*.js": { "maxDuration": 300 },
     "api/pantry.js": { "maxDuration": 120 },
     "api/bowler.js": { "maxDuration": 120 },
     "api/game/*.js": { "maxDuration": 300 }
